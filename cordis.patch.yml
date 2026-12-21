@@ -1,0 +1,25 @@
+# dsh-mcp-tool-toggles — bundle patch
+#
+# 双面条目：
+#   - 宿主半边（index.js）：读取 mcpManager 的 MCP 服务器清单、枚举每个服务器注册的
+#     `mcp__<server>__<tool>` 工具，按会话维护「哪些 MCP 工具被关闭」，并通过
+#     agent.ctx.tools.restrict({ deny }) + tools.guard() 在模型工具表与执行路径上同时生效；
+#     状态持久化到 <DSH_HOME>/storages/dsh-mcp-tool-toggles/state.json，提供同源
+#     `GET|POST /plugins/dsh-mcp-tool-toggles/state` 路由；每次修改同时写入
+#     last-config.json（最后一次修改的 MCP 开关配置），仅新建会话继承，旧会话不受影响。
+#     被关闭的 MCP 只向模型暴露服务器级说明（MCP instructions）和方法名，不暴露方法说明；
+#     模型可用 mcp_list_disabled 查询、用 mcp_request_enable 临时开启（运行时内存状态，
+#     仅 3 个对话轮次，到期自动恢复关闭，不写入 state.json / last-config.json）。
+#   - 浏览器半边（client.js）由 package.json 的 `dsh.client` 自动挂载：
+#     `conversation.input.left` 输入框工具行的 MCP 胶囊入口；`shell.overlay` 渲染
+#     服务器列表浮层（服务器开关在展开按钮左侧）与二级弹框（全部方法总开关 + 逐方法开关）。
+#
+# 可选配置 stateFile / lastConfigFile：把状态文件与「上次配置」文件指到别处（默认见上）。
+#   config:
+#     stateFile: 'D:\dsh-data\mcp-tool-toggles.json'
+#     lastConfigFile: 'D:\dsh-data\mcp-tool-toggles-last.json'
+
+- insert:
+    - id: dsh-mcp-tool-toggles
+      name: dsh-mcp-tool-toggles
+      config: {}

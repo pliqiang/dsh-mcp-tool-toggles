@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "MCP tool toggles",
+    "description": "Adds an MCP entry to the composer toolbar: a popover lists every MCP server, and a secondary dialog attached beside it toggles each method or all methods of that server at once. Changes apply per session and persist on the Host; new sessions can inherit the last configuration. Turned-off MCP servers and methods expose only server-level instructions and method names to the model, which can temporarily enable them for 3 turns via mcp_list_disabled / mcp_request_enable.",
+    "detail": "docs/DETAIL.md"
+  }
+}

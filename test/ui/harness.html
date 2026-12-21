@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>dsh-mcp-tool-toggles harness</title>
+<link rel="stylesheet" href="./vendor/theme/base.css">
+<link rel="stylesheet" href="./vendor/theme/design-platform.css">
+<link rel="stylesheet" href="./vendor/theme/gradient-shadow-text.css">
+<link rel="stylesheet" href="./vendor/theme/focus.css">
+<link rel="stylesheet" href="./vendor/theme/corner-shape.css">
+<link rel="stylesheet" href="./vendor/theme/scrollbar.css">
+<style>
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font-family: var(--dsw-font-family); }
+  .mock-shell { position: relative; height: 100%; box-sizing: border-box; padding: 24px; display: flex; flex-direction: column; }
+  .mock-chat { flex: 1 1 auto; overflow: hidden; font-size: 14px; color: var(--dsw-alias-label-secondary); line-height: 24px; }
+  .mock-composer { flex: none; border: 1px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-lg); margin: 16px auto 12px; width: min(760px, 100%); padding: 10px 12px; background: var(--dsw-alias-bg-layer-1); box-sizing: border-box; }
+  .mock-input { height: 40px; font-size: 14px; color: var(--dsw-alias-label-tertiary); padding: 6px 4px; }
+  .mock-toolrow { display: flex; align-items: center; gap: 6px; }
+  .mock-tool { display: inline-flex; align-items: center; gap: 4px; height: 28px; padding: 0 8px; border-radius: var(--dsw-radius-sm); font-size: 13px; color: var(--dsw-alias-label-secondary); }
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script src="./vendor/react/react.production.min.js"></script>
+<script src="./vendor/react/react-dom.production.min.js"></script>
+<script>
+  window.__ModuleLoader__ = { loaded: [], load(def) { this.loaded.push(def); } };
+</script>
+<script src="../../client.js"></script>
+<script>
+(function () {
+  var h = React.createElement;
+  var def = window.__ModuleLoader__.loaded[0];
+  var mod = def.factory(function (name) {
+    if (name === "react") return React;
+    throw new Error("unexpected require: " + name);
+  });
+
+  // ---- mock servers state, mirroring the host snapshot shape
+  var state = { disabledServers: [], disabledTools: [], revision: 0 };
+  function tools(prefix, methods) {
+    return methods.map(function (m) { return { name: "mcp__" + prefix + "__" + m.name, method: m.name, description: m.description || "" }; });
+  }
+  var servers = [
+    { name: "codegraph", managed: true, status: { state: "connected", toolCount: 4 }, tools: tools("codegraph", [
+      { name: "codegraph_explore", description: "Explore the codegraph knowledge graph for a symbol or question" },
+      { name: "codegraph_search", description: "Search symbols by name" },
+      { name: "codegraph_callers", description: "Find callers of a symbol" },
+      { name: "codegraph_callees", description: "Find callees of a symbol" }
+    ]) },
+    { name: "ssh-session", managed: true, status: { state: "connected", toolCount: 3 }, tools: tools("ssh-session", [
+      { name: "list_sessions", description: "List active SSH sessions" },
+      { name: "execute_command", description: "Execute a command on a host" },
+      { name: "read_file", description: "Read a file on a host" }
+    ]) },
+    { name: "xiaoheihe", managed: true, status: { state: "connected", toolCount: 2 }, tools: tools("xiaoheihe", [
+      { name: "search_content", description: "Search posts, games, users or topics" },
+      { name: "get_home_content", description: "Read the home feed" }
+    ]) },
+    { name: "bili", managed: true, status: { state: "connected", toolCount: 4 }, tools: tools("bili", [
+      { name: "status", description: "Show the signed-in Bilibili account" },
+      { name: "inbox", description: "Unread inbox: replies, mentions, likes, DMs" },
+      { name: "search_videos", description: "Search videos by keyword" },
+      { name: "post_comment", description: "Post a comment as the user" }
+    ]) },
+    { name: "jbforum", managed: true, status: { state: "connected", toolCount: 2 }, tools: tools("jbforum", [
+      { name: "list_boards", description: "List visible forum boards" },
+      { name: "get_thread", description: "Read a thread with comments" }
+    ]) },
+    { name: "wincu", managed: false, status: null, tools: tools("wincu", [
+      { name: "windows_computer_use_screenshot", description: "Capture a window or screen" },
+      { name: "windows_computer_use_click", description: "Click a UI element or coordinates" }
+    ]) }
+  ];
+
+  window.fetch = function (url, options) {
+    options = options || {};
+    var method = options.method || "GET";
+    return new Promise(function (resolve) {
+      setTimeout(function () {
+        if (method === "POST") {
+          var body = JSON.parse(options.body);
+          if (body.op === "setServer") {
+            var i = state.disabledServers.indexOf(body.server);
+            if (body.enabled) { if (i !== -1) state.disabledServers.splice(i, 1); }
+            else if (i === -1) state.disabledServers.push(body.server);
+          } else if (body.op === "setTool") {
+            var j = state.disabledTools.indexOf(body.tool);
+            if (body.enabled) { if (j !== -1) state.disabledTools.splice(j, 1); }
+            else if (j === -1) state.disabledTools.push(body.tool);
+          } else if (body.op === "setServerTools") {
+            var pfx = "mcp__" + body.server + "__";
+            state.disabledTools = state.disabledTools.filter(function (t) { return t.indexOf(pfx) !== 0; });
+            if (!body.enabled) {
+              (body.tools || []).forEach(function (t) { if (state.disabledTools.indexOf(t) === -1) state.disabledTools.push(t); });
+            }
+          } else if (body.op === "reset") {
+            state.disabledServers = []; state.disabledTools = [];
+          }
+          state.revision += 1;
+        }
+        var snapshot = {
+          ok: true, version: 1, revision: state.revision, sessionId: "harness-session",
+          disabledServers: state.disabledServers.slice(), disabledTools: state.disabledTools.slice(), servers: servers
+        };
+        resolve({ ok: true, status: 200, json: function () { return Promise.resolve(snapshot); } });
+      }, 25);
+    });
+  };
+
+  var locale = {
+    getSnapshot: function () { return { active: "zh" }; },
+    subscribe: function () { return function () {}; },
+    bind: function () { return function (key) { return key; }; },
+    register: function () {
+      return function () {};
+    }
+  };
+
+  var entries = {};
+  var disposers = [];
+  var ctx = {
+    get: function (name) { if (name === "locale") return locale; return undefined; },
+    effect: function (fn) { var d = fn(); if (typeof d === "function") disposers.push(d); },
+    on: function () {},
+    slots: {
+      inject: function (name, cb) { cb(); },
+      register: function (spec, Component) {
+        entries[spec.id] = { spec: spec, Component: Component };
+        return function () { delete entries[spec.id]; };
+      }
+    }
+  };
+  mod.apply(ctx);
+
+  var Pill = entries["mcp-tool-toggles-pill"].Component;
+  var Overlay = entries["mcp-tool-toggles-overlay"].Component;
+
+  function App() {
+    return h("div", { className: "mock-shell" },
+      h("div", { className: "mock-chat" }, "Mock conversation area"),
+      h("div", { className: "mock-composer" },
+        h("div", { className: "mock-input" }, "发消息或创建任务，/ 调用指令，@ 文件或对话"),
+        h("div", { className: "mock-toolrow" },
+          h("span", { className: "mock-tool" }, "+"),
+          h("span", { className: "mock-tool" }, "完全权限"),
+          h("span", { className: "mock-tool" }, "低队列"),
+          h(Pill, { sessionId: "harness-session" }),
+          h("span", { className: "mock-tool" }, "智能搜索")
+        )
+      ),
+      h(Overlay, null)
+    );
+  }
+
+  ReactDOM.createRoot(document.getElementById("root")).render(h(App, null));
+
+  window.__harness = {
+    state: state,
+    servers: servers,
+    entries: entries,
+    apply: mod.apply,
+    ctx: ctx
+  };
+})();
+</script>
+</body>
+</html>
