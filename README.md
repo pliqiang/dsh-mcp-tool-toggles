@@ -24,6 +24,15 @@
 
 ## 安装
 
+**从 npm 安装（推荐）**：本包已声明 `dsh.bundle.patch` / `dsh.client`，发布后可在 DSH 里直接按包名安装，无需克隆源码：
+
+```powershell
+dsh plugin --profile desktop add dsh-mcp-tool-toggles
+```
+
+或在 `plugin_manager` 里使用 `{ "action": "install_bundle", "target": "dsh-mcp-tool-toggles" }`。
+
+**从源码 / 本地目录安装**：克隆或下载本仓库（本插件是仓库根目录的一个完整 bundle，无需构建、无需安装运行时依赖），然后在 DSH 插件页 **Plugins → Add plugin** 选择插件目录，或使用 `plugin_manager` 安装（把 `target` 换成本机克隆路径）：
 先克隆或下载本仓库（本插件是仓库根目录的一个完整 bundle，无需构建、无需安装运行时依赖），然后在 DSH 插件页 **Plugins → Add plugin** 选择插件目录，或使用 `plugin_manager` 安装（把 `target` 换成本机克隆路径）：
 
 ```json
@@ -33,6 +42,16 @@
 启用后（若宿主未热更新，在插件页禁用再启用一次，或重启 DSH）打开任意会话，输入框左下工具行出现 MCP 胶囊。`cordis.patch.yml` 中的 `config.stateFile` / `config.lastConfigFile` 可改状态文件与「上次配置」文件位置。
 
 环境要求：DSH `^0.3.0-rc.4`（依赖宿主 `tools`、`systemPrompt`、`mcpManager`、`webServer` 服务与 `system-prompt/assemble`、`session/event` 事件），状态文件默认位于 `<DSH_HOME>`（Windows 为 `%USERPROFILE%\.dsh`）。
+
+**发布者：发布到 npm**（维护者在本机已登录 npm 后执行）：
+
+```powershell
+npm login --registry=https://registry.npmjs.org
+npm test
+npm publish --registry=https://registry.npmjs.org
+```
+
+`package.json` 的 `publishConfig` 已固定为 `https://registry.npmjs.org/` 与 `access: public`，`files` 只打包运行所需文件、文档与测试（`npm pack --dry-run` 可预览，约 30 个文件 / 318 kB）；版本号遵循 semver，每次发布前先升级 `version`。
 
 ## 配置
 
