@@ -1,7 +1,7 @@
 {
   "name": "dsh-mcp-tool-toggles",
-  "version": "0.2.0",
-  "description": "DeepSeek Harness 插件：在输入框工具行增加 MCP 总入口，浮层列出所有 MCP 服务器，右侧展开按钮弹出二级弹框，可逐个或一次性开关该服务器下的 MCP 方法；按会话生效并持久化，新建会话可继承「上次配置」。被关闭的 MCP 只向模型暴露服务器级说明和方法名，模型可用 mcp_list_disabled / mcp_request_enable 临时开启 3 轮。",
+  "version": "0.3.0",
+  "description": "DeepSeek Harness 插件：在输入框工具行增加「MCP」胶囊，打开一张 400px 菜单卡片列出所有 MCP 服务器，点行首箭头在同一张卡片内下钻到方法列表，逐个或一次性开关该服务器下的 MCP 方法；按会话生效并持久化，新建会话可继承「上次配置」。被关闭的 MCP 只向模型暴露服务器级说明和方法名，模型可用 mcp_list_disabled / mcp_request_enable 临时开启 3 轮。",
   "type": "module",
   "license": "MIT",
   "homepage": "https://github.com/pliqiang/dsh-mcp-tool-toggles#readme",
@@ -58,7 +58,8 @@
     "tools",
     "toggle",
     "composer",
-    "session"
+    "session",
+    "capability-panel"
   ],
   "dsh": {
     "bundle": {

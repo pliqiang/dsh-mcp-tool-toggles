@@ -1,22 +1,18 @@
 /**
  * dsh-mcp-tool-toggles — 浏览器半边。
  *
- * 两处槽位：
- *   1. `conversation.input.left`：输入框左下工具行（「+」按钮右侧）的 MCP 胶囊入口。
- *   2. `shell.overlay`：浮层宿主（root 级，跨会话面板常驻）。包含：
- *        - 一级浮层（菜单面风格，贴在胶囊上下方）：每台 MCP 服务器一行，左侧服务器总开关，
- *          中间服务器名 + 连接状态 + 方法数，右侧展开按钮（箭头）打开二级弹框；
- *        - 二级弹框（DSH Modal 风格：遮罩 + 居中卡片）：逐项列出该服务器的 MCP 方法，
- *          每个方法独立开关；服务器关闭时给出提示并可直接在弹框内重新开启服务器。
- *
- * 风格对齐 DSH 官方组件：
- *   - 浮层：菜单 surface（`--dsw-menu-surface-fill` + `--dsw-menu-backdrop-filter` +
- *     `--dsw-elevation-prominent` + `--dsw-radius-lg`）；
- *   - 弹框：Modal 规格（`--dsw-alias-bg-mask-1`、`--dsw-alias-bg-layer-2`、
- *     `--dsw-radius-panel`、`--dsw-elevation-prominent`、16px/24px 标题、28×28 关闭按钮）；
- *   - 开关：官方 Switch 规格（36×20、拇指 16、`--dsw-alias-brand-primary` /
- *     `--dsw-alias-border-l3` / `--dsw-alias-switch-thumb`、`--dsw-focus-ring-*`）；
- *   - 所有颜色走主题 token，浅色/深色自动切换，无硬编码色值。
+ * 槽位：
+ *   - `conversation.input.left`：输入框左下工具行的 MCP 胶囊（文案「MCP」；有被关闭项时显示数量）。
+ *   - `shell.overlay`：菜单卡片（贴住胶囊上下方）。视觉与交互参考 DSH 原生能力选择面板：
+ *       · 卡片宽 400px、圆角 16px、菜单 surface + 背景模糊 + prominent 阴影；
+ *       · 卡片内分两页：服务器列表页 ↔ 某台服务器的方法页（点行首箭头下钻，返回箭头或 Esc 返回）；
+ *       · 列表页：标题「MCP x/y」、分隔线、超长列表搜索框、行（状态点 + 名字 + 状态标签 + 方法计数 + 胶囊开关）、
+ *         底部文字按钮「恢复全部开启 / 全部关闭」；
+ *       · 方法页：返回、服务器名与计数；搜索框；「全部方法」总开关；逐方法开关（名称 + 描述 + 胶囊开关）；
+ *         服务器关闭时显示提示条与「开启服务器」；底部文字按钮「全部开启 / 全部关闭」作用于当前筛选出的方法；
+ *       · 列表内容区 max-height: min(52vh, 440px) 内部滚动，整卡不超过视口。
+ *   - 开关：官方 Switch 规格（36×20 胶囊轨道 + 16px 圆形滑块，aria-checked 驱动）。
+ *   - 所有颜色走主题 token，浅色/深色自动切换。
  *
  * 状态归属：宿主半边（GET|POST /plugins/dsh-mcp-tool-toggles/state）是唯一权威，
  * 按会话（sessionId）分别记录 disabledServers / disabledTools；浏览器只缓存最近一次
@@ -49,48 +45,57 @@ window.__ModuleLoader__.load({
 		var SLOT_ENTRY_ID = "mcp-tool-toggles-pill";
 		var OVERLAY_ENTRY_ID = "mcp-tool-toggles-overlay";
 		var CACHE_KEY = "dsh.mcp-tool-toggles.cache.v1";
-		var PANEL_WIDTH = 288;
-		var DIALOG_WIDTH = 260;
-		var VIEWPORT_MARGIN = 12;
-		var PANEL_MAX_HEIGHT = 320;
-		var DIALOG_MAX_HEIGHT = 300;
+		var PANEL_WIDTH = 400;
+		var VIEWPORT_MARGIN = 8;
+		var PANEL_GAP = 6;
+		var PANEL_MAX_HEIGHT = 620;
+		// 服务器列表超过这个行数才在标题分隔线下显示搜索框（与参考面板一致）。
+		var LIST_FILTER_AT = 13;
 
 		/* ------------------------------------------------------------ 文案 */
 
 		var zh = {
 			"pill.label": "MCP",
 			"pill.title": "MCP 工具开关",
-			"pill.on": "已开启",
+			"pill.on": "全部开启",
 			"pill.offCount": "{n} 项已关闭",
-			"panel.title": "MCP 工具",
-			"panel.subtitle": "按会话生效 · 不停止服务器",
+			"panel.title": "MCP 工具开关",
+			"panel.heading": "MCP",
+			"panel.count": "{on}/{total}",
+			"panel.countTitle": "已开启 {on} / 共 {total} 台服务器",
 			"panel.refresh": "刷新",
-			"panel.refreshing": "刷新中…",
 			"panel.reset": "恢复全部开启",
 			"panel.resetTitle": "把本会话所有 MCP 服务器与方法恢复为开启",
-			"panel.close": "关闭",
+			"panel.allOff": "全部关闭",
+			"panel.allOffTitle": "关闭本会话全部 MCP 服务器（服务器进程不会被停止）",
 			"panel.loading": "正在读取 MCP 服务器…",
 			"panel.loadFailed": "读取 MCP 状态失败：{reason}",
 			"panel.retry": "重试",
 			"panel.empty": "当前没有发现 MCP 服务器。",
 			"panel.emptyHint": "在 设置 → 连接器 或 profile 补丁里添加 MCP 服务器后会出现在这里。",
 			"panel.sessionMissing": "未找到会话：开关只对已打开的会话生效。",
+			"list.filter": "过滤 MCP 服务器",
+			"list.noMatches": "没有匹配的条目。",
 			"server.switch": "开关 MCP 服务器 {name}",
-			"server.expand": "打开 {name} 的 MCP 方法弹框",
+			"server.expand": "查看 {name} 的 MCP 方法",
 			"server.tools": "{n} 个方法",
 			"server.disabledCount": "{n} 个已关闭",
 			"server.allDisabled": "整台服务器已关闭",
+			"server.countTitle": "已开启 {on} / 共 {total} 个方法",
 			"dialog.title": "MCP 方法 · {name}",
-			"dialog.close": "关闭",
-			"dialog.loading": "读取中…",
-			"dialog.serverOff": "服务器已关闭",
-			"dialog.enableServer": "开启服务器",
-			"dialog.noTools": "该服务器尚未注册工具（可能未连接或正在启动）。",
-			"dialog.toolsLabel": "MCP 方法列表",
-			"dialog.allMethods": "全部方法",
-			"dialog.allMethodsSub": "{n} 个方法",
+			"dialog.back": "返回服务器列表",
+			"methods.search": "搜索方法",
+			"methods.noMatches": "没有匹配的方法。",
+			"methods.allMethods": "全部方法",
+			"methods.allMethodsSub": "{n} 个方法",
+			"methods.noTools": "该服务器尚未注册工具（可能未连接或正在启动）。",
+			"methods.serverOff": "服务器已关闭",
+			"methods.enableServer": "开启服务器",
+			"methods.count": "({on}/{total})",
 			"tool.switch": "开关 MCP 方法 {name}",
 			"tool.blockedByServer": "服务器已关闭，打开服务器总开关后才会生效",
+			"footer.allOn": "全部开启",
+			"footer.allOff": "全部关闭",
 			"status.connected": "已连接",
 			"status.connecting": "连接中",
 			"status.reconnecting": "重连中",
@@ -110,35 +115,43 @@ window.__ModuleLoader__.load({
 			"pill.title": "MCP tool toggles",
 			"pill.on": "All on",
 			"pill.offCount": "{n} off",
-			"panel.title": "MCP tools",
-			"panel.subtitle": "Per session · servers keep running",
+			"panel.title": "MCP tool toggles",
+			"panel.heading": "MCP",
+			"panel.count": "{on}/{total}",
+			"panel.countTitle": "{on} of {total} servers on",
 			"panel.refresh": "Refresh",
-			"panel.refreshing": "Refreshing…",
-			"panel.reset": "Turn all on",
+			"panel.reset": "All on",
 			"panel.resetTitle": "Turn every MCP server and method back on for this session",
-			"panel.close": "Close",
+			"panel.allOff": "All off",
+			"panel.allOffTitle": "Turn off every MCP server for this session (server processes keep running)",
 			"panel.loading": "Reading MCP servers…",
 			"panel.loadFailed": "Could not read MCP state: {reason}",
 			"panel.retry": "Retry",
 			"panel.empty": "No MCP servers found.",
 			"panel.emptyHint": "Add MCP servers in Settings → Connectors or the profile patch and they will appear here.",
 			"panel.sessionMissing": "No session found: toggles only apply to an open session.",
+			"list.filter": "Filter MCP servers",
+			"list.noMatches": "No matches.",
 			"server.switch": "Toggle MCP server {name}",
-			"server.expand": "Open the MCP methods dialog of {name}",
+			"server.expand": "Show the MCP methods of {name}",
 			"server.tools": "{n} methods",
 			"server.disabledCount": "{n} off",
 			"server.allDisabled": "Whole server off",
+			"server.countTitle": "{on} of {total} methods on",
 			"dialog.title": "MCP methods · {name}",
-			"dialog.close": "Close",
-			"dialog.loading": "Loading…",
-			"dialog.serverOff": "Server is off",
-			"dialog.enableServer": "Turn server on",
-			"dialog.noTools": "This server has not registered any tools yet (it may be disconnected or starting).",
-			"dialog.toolsLabel": "MCP method list",
-			"dialog.allMethods": "All methods",
-			"dialog.allMethodsSub": "{n} methods",
+			"dialog.back": "Back to servers",
+			"methods.search": "Search methods",
+			"methods.noMatches": "No matching methods.",
+			"methods.allMethods": "All methods",
+			"methods.allMethodsSub": "{n} methods",
+			"methods.noTools": "This server has not registered any tools yet (it may be disconnected or starting).",
+			"methods.serverOff": "Server is off",
+			"methods.enableServer": "Turn server on",
+			"methods.count": "({on}/{total})",
 			"tool.switch": "Toggle MCP method {name}",
 			"tool.blockedByServer": "The server is off; turn the server switch on first",
+			"footer.allOn": "All on",
+			"footer.allOff": "All off",
 			"status.connected": "Connected",
 			"status.connecting": "Connecting",
 			"status.reconnecting": "Reconnecting",
@@ -156,170 +169,158 @@ window.__ModuleLoader__.load({
 		/* ------------------------------------------------------------ 样式 */
 
 		var CSS = [
-			/* 输入框工具行胶囊：与官方工具行按钮（dsh-zh 搜索开关等）一致 */
+			/* 胶囊触发器：对齐参考面板 / 官方权限控件的 28px 胶囊（13px / 500，hover 填充） */
 			".mtt-pill {",
-			"  display: inline-flex; align-items: center; gap: 4px; height: 28px;",
-			"  padding: 0 8px; border: none; border-radius: var(--dsw-radius-sm);",
-			"  outline: none; background: transparent; font-family: inherit;",
-			"  font-size: 13px; line-height: 20px; font-weight: 500; cursor: pointer;",
+			"  display: inline-flex; align-items: center; gap: 4px; min-width: 0; max-width: 260px;",
+			"  height: 28px; padding: 0 4px 0 8px; border: none; border-radius: 24px; outline: none;",
+			"  background: transparent; color: var(--dsw-alias-label-secondary);",
+			"  font-family: inherit; font-size: 13px; line-height: 20px; font-weight: 500;",
+			"  white-space: nowrap; cursor: pointer; flex: 0 0 auto;",
 			"  transition: background-color 120ms ease, color 120ms ease;",
-			"  white-space: nowrap; flex: 0 0 auto; color: var(--dsw-alias-label-primary);",
 			"}",
 			".mtt-pill:hover, .mtt-pill[data-open='true'] { background: var(--dsw-alias-interactive-bg-hover); }",
-			".mtt-pill:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }",
-			".mtt-pill[data-dim='true'] { color: var(--dsw-alias-label-secondary); }",
-			".mtt-pill svg { width: 15px; height: 15px; flex: 0 0 auto; display: block; }",
+			".mtt-pill:focus-visible { box-shadow: 0 0 0 2px var(--dsw-alias-border-l3); }",
+			".mtt-pill > svg { width: 15px; height: 15px; flex: 0 0 auto; display: block; }",
 			".mtt-badge {",
-			"  display: inline-flex; align-items: center; justify-content: center;",
-			"  min-width: 16px; height: 17px; padding: 0 5px; box-sizing: border-box;",
-			"  border-radius: 999px; corner-shape: round;",
-			"  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 12%, transparent);",
-			"  color: var(--dsw-alias-state-warn-primary);",
-			"  font-size: 11px; line-height: 17px; font-weight: 500;",
+			"  display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto;",
+			"  color: var(--dsw-alias-label-caption); font-size: 12px; line-height: 20px; font-weight: 500;",
+			"  font-variant-numeric: tabular-nums;",
 			"}",
+			".mtt-badge[data-tone='warn'] { color: var(--dsw-alias-state-warn-primary); }",
+			".mtt-pill-chevron { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; color: var(--dsw-alias-label-caption); transition: transform 120ms ease; }",
+			".mtt-pill-chevron svg { width: 14px; height: 14px; display: block; }",
+			".mtt-pill-chevron[data-open='true'] { transform: rotate(180deg); }",
 
-			/* 一级浮层：对齐 DSH Menu 卡片（半透明表面 + 背景模糊 + prominent elevation），紧凑尺寸 */
+			/* 菜单卡片：参考宽度 400px、圆角 16px、菜单 surface + 背景模糊 + prominent 阴影 */
 			".mtt-panel {",
 			"  position: fixed; z-index: 1110; box-sizing: border-box; width: " + PANEL_WIDTH + "px;",
-			"  max-width: calc(100vw - 24px); max-height: min(70vh, " + PANEL_MAX_HEIGHT + "px);",
-			"  display: flex; flex-direction: column; padding: 3px;",
-			"  border: 0; border-radius: var(--dsw-radius-lg);",
-			"  --dsw-elevation-stroke-color: var(--dsw-alias-border-l1);",
-			"  background: var(--dsw-menu-surface-fill, var(--dsw-alias-bg-layer-2));",
+			"  max-width: calc(100vw - 16px); display: flex; flex-direction: column; padding: 6px;",
+			"  border: 0; border-radius: 16px; outline: none; overflow: hidden;",
+			"  background: var(--dsw-specific-menu, var(--dsw-menu-surface-fill, var(--dsw-alias-bg-layer-2)));",
 			"  -webkit-backdrop-filter: var(--dsw-menu-backdrop-filter, blur(40px) saturate(150%));",
 			"  backdrop-filter: var(--dsw-menu-backdrop-filter, blur(40px) saturate(150%));",
+			"  --dsw-elevation-stroke-color: var(--dsw-alias-border-l1);",
 			"  box-shadow: var(--dsw-elevation-prominent);",
 			"  color: var(--dsw-alias-label-primary); font-family: var(--dsw-font-family, inherit);",
-			"  font-size: 12px; line-height: 18px; outline: none; overflow: hidden;",
+			"  font-size: 13px; line-height: 20px;",
 			"  --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);",
 			"  --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);",
 			"}",
-			".mtt-panel-head {",
-			"  flex: none; display: flex; align-items: flex-start; justify-content: space-between; gap: 6px;",
-			"  padding: 7px 7px 3px 8px;",
-			"}",
-			".mtt-panel-title { font-size: 13px; line-height: 18px; font-weight: 500; color: var(--dsw-alias-label-primary); }",
-			".mtt-panel-sub { margin-top: 1px; font-size: 11px; line-height: 15px; color: var(--dsw-alias-label-secondary); }",
-			".mtt-panel-actions { flex: none; display: flex; align-items: center; gap: 0; }",
+
+			/* 标题行：基准线对齐，标题 + 计数，右侧可放一个低调的刷新图标 */
+			".mtt-head { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 4px 8px 2px; font-weight: 500; }",
+			".mtt-head-title { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; line-height: 20px; font-weight: 500; color: var(--dsw-alias-label-primary); }",
+			".mtt-head-count { flex: 0 0 auto; color: var(--dsw-alias-label-caption); font-size: 12px; line-height: 18px; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; }",
+			".mtt-head-actions { margin-left: auto; display: inline-flex; align-items: center; gap: 0; flex: 0 0 auto; }",
+			".mtt-divider { flex: none; height: 0; margin: 4px 0; border-top: 1px solid var(--dsw-alias-border-l1); }",
 			".mtt-icon-btn {",
-			"  display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; flex: none;",
-			"  padding: 0; border: none; border-radius: var(--dsw-radius-sm); background: transparent;",
-			"  color: var(--dsw-alias-label-secondary); cursor: pointer; outline: none;",
+			"  display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; flex: 0 0 auto;",
+			"  padding: 0; border: none; border-radius: 6px; background: transparent;",
+			"  color: var(--dsw-alias-label-caption); cursor: pointer; outline: none;",
 			"}",
-			".mtt-icon-btn:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }",
-			".mtt-icon-btn:active:not(:disabled) { background: var(--dsw-alias-interactive-bg-active); }",
+			".mtt-icon-btn:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-secondary); }",
 			".mtt-icon-btn:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }",
 			".mtt-icon-btn:disabled { opacity: 0.4; cursor: default; }",
 			".mtt-icon-btn svg { width: 14px; height: 14px; display: block; }",
-			".mtt-panel-toolbar {",
-			"  flex: none; display: flex; align-items: center; justify-content: space-between; gap: 6px;",
-			"  padding: 0 8px 2px;",
+			".mtt-back {",
+			"  display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto;",
+			"  width: 22px; height: 22px; margin-left: -4px; padding: 0; border: none; border-radius: 6px;",
+			"  background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; outline: none;",
 			"}",
+			".mtt-back:hover { background: var(--dsw-alias-interactive-bg-hover); }",
+			".mtt-back:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }",
+			".mtt-back svg { width: 15px; height: 15px; display: block; }",
+
+			/* 搜索框：官方 Input 规格（32px 高、圆角 12px、细描边、聚焦变主题色） */
+			".mtt-search {",
+			"  flex: none; display: flex; align-items: center; gap: 6px; height: 32px; box-sizing: border-box;",
+			"  margin: 2px 4px 4px; padding: 0 8px; border: 0.5px solid var(--dsw-alias-border-l4, var(--dsw-alias-border-l3));",
+			"  border-radius: var(--dsw-radius-md); background: var(--dsw-alias-bg-layer-1);",
+			"}",
+			".mtt-search:focus-within { border-color: var(--dsw-alias-state-business-primary); }",
+			".mtt-search-icon { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; flex: 0 0 auto; color: var(--dsw-alias-label-tertiary); }",
+			".mtt-search-icon svg { width: 15px; height: 15px; display: block; }",
+			".mtt-search-input {",
+			"  flex: 1 1 auto; min-width: 0; padding: 0; border: none; outline: none; background: transparent;",
+			"  font-family: inherit; font-size: 13px; line-height: 20px; color: var(--dsw-alias-label-primary);",
+			"}",
+			".mtt-search-input::placeholder { color: var(--dsw-alias-label-tertiary); }",
+
+			/* 滚动内容区：参考面板的高度语义（最多 52vh 或 440px），超出内部滚动 */
+			".mtt-panel-body { flex: 1 1 auto; min-height: 0; max-height: min(52vh, 440px); overflow-y: auto; padding: 0 2px; }",
+
+			/* 服务器行：行首下钻箭头 + 状态点 + 名字 + 状态标签 + 计数 + 胶囊开关 */
+			".mtt-row { display: flex; align-items: center; gap: 8px; min-height: 36px; box-sizing: border-box; padding: 6px 8px; border-radius: 8px; transition: background-color 100ms ease; }",
+			".mtt-row:hover { background: var(--dsw-alias-interactive-bg-hover); }",
+			".mtt-row-main { display: flex; flex-direction: column; flex: 1 1 auto; min-width: 0; }",
+			".mtt-row-title { display: flex; align-items: center; gap: 6px; min-width: 0; }",
+			".mtt-name { font-size: 13px; line-height: 20px; font-weight: 500; color: var(--dsw-alias-label-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }",
+			".mtt-name-off { color: var(--dsw-alias-label-tertiary); }",
+			".mtt-sub { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }",
+			".mtt-count { flex: 0 0 auto; font-size: 12px; line-height: 18px; font-weight: 400; color: var(--dsw-alias-label-caption); font-variant-numeric: tabular-nums; white-space: nowrap; }",
+			".mtt-dot { display: inline-block; width: 8px; height: 8px; flex: 0 0 auto; border-radius: 50%; corner-shape: round; background: var(--dsw-alias-state-idle-primary); }",
+			".mtt-dot[data-state='connected'] { background: var(--dsw-alias-state-success-primary); }",
+			".mtt-dot[data-state='connecting'], .mtt-dot[data-state='reconnecting'], .mtt-dot[data-state='waiting-credentials'], .mtt-dot[data-state='waiting-authorization'] { background: var(--dsw-alias-state-warn-primary); }",
+			".mtt-dot[data-state='failed'] { background: var(--dsw-alias-state-error-primary); }",
+			".mtt-tag { display: inline-flex; align-items: center; flex: 0 0 auto; max-width: 110px; overflow: hidden; text-overflow: ellipsis; border-radius: 999px; corner-shape: round; padding: 1px 8px; background: var(--dsw-alias-bg-module-platform, var(--dsw-alias-interactive-bg-hover)); color: var(--dsw-alias-label-secondary); font-size: 11px; line-height: 17px; font-weight: 500; white-space: nowrap; }",
+			".mtt-tag[data-tone='warn'] { color: var(--dsw-alias-state-warn-primary); background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 12%, transparent); }",
+			".mtt-tag[data-tone='error'] { color: var(--dsw-alias-state-error-primary); background: color-mix(in srgb, var(--dsw-alias-state-error-primary) 10%, transparent); }",
+			".mtt-expander { display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto; width: 22px; height: 22px; padding: 0; border: none; border-radius: 6px; background: transparent; color: var(--dsw-alias-label-caption); cursor: pointer; outline: none; }",
+			".mtt-expander:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-secondary); }",
+			".mtt-expander:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }",
+			".mtt-expander svg { width: 14px; height: 14px; display: block; }",
+			".mtt-expander-placeholder { display: inline-block; flex: 0 0 auto; width: 22px; height: 22px; }",
+
+			/* 方法行：名称 + 描述两行（参考面板的三行式列表语言），右侧胶囊开关 */
+			".mtt-tool-row { display: flex; align-items: center; gap: 8px; min-height: 44px; box-sizing: border-box; padding: 6px 8px; border-radius: 8px; }",
+			".mtt-tool-row:hover { background: var(--dsw-alias-interactive-bg-hover); }",
+			".mtt-tool-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }",
+			".mtt-tool-name { font-size: 13px; line-height: 20px; font-weight: 500; color: var(--dsw-alias-label-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }",
+			".mtt-tool-desc { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }",
+			".mtt-tool-row[data-off='true']:not([data-all-methods]) .mtt-tool-name, .mtt-tool-row[data-blocked='true']:not([data-all-methods]) .mtt-tool-name { font-weight: 400; color: var(--dsw-alias-label-tertiary); }",
+			".mtt-tool-row[data-off='true']:not([data-all-methods]) .mtt-tool-desc, .mtt-tool-row[data-blocked='true']:not([data-all-methods]) .mtt-tool-desc { color: var(--dsw-alias-label-caption); }",
+			/* 「全部方法」总开关行：固定在方法列表上方（不随列表滚动） */
+			".mtt-all-row { flex: none; margin: 0 4px 2px; min-height: 42px; }",
+			".mtt-all-row .mtt-tool-name { color: var(--dsw-alias-label-primary); }",
+			".mtt-all-row[data-off='true'] .mtt-tool-name { color: var(--dsw-alias-label-secondary); }",
+			".mtt-all-row + .mtt-panel-body { border-top: 1px solid var(--dsw-alias-border-l1); padding-top: 2px; }",
+
+			/* 服务器关闭提示条 */
+			".mtt-banner { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 2px 4px 4px; padding: 5px 6px 5px 8px; border-radius: 8px; background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 12%, transparent); color: var(--dsw-alias-state-warn-primary); font-size: 12px; line-height: 18px; }",
+			".mtt-banner > span { flex: 1 1 auto; min-width: 0; }",
+			".mtt-banner .mtt-text-btn { flex: 0 0 auto; height: 22px; padding: 0 6px; color: inherit; font-size: 12px; }",
+
+			/* 底部动作区：文字按钮（参考面板的 All on / All off 风格） */
+			".mtt-foot { flex: none; display: flex; flex-direction: column; gap: 4px; margin-top: 4px; padding: 8px 8px 4px; border-top: 1px solid var(--dsw-alias-border-l1); }",
+			".mtt-foot-actions { display: flex; gap: 4px; flex-wrap: wrap; align-items: center; margin-left: -8px; }",
 			".mtt-text-btn {",
-			"  display: inline-flex; align-items: center; justify-content: center; height: 24px; padding: 0 8px;",
-			"  border: none; border-radius: var(--dsw-radius-sm); background: transparent;",
-			"  color: var(--dsw-alias-label-primary); font-family: inherit; font-size: 11px; line-height: 16px;",
-			"  cursor: pointer; outline: none; white-space: nowrap;",
+			"  display: inline-flex; align-items: center; justify-content: center; height: 26px; padding: 0 8px;",
+			"  border: none; border-radius: 8px; background: transparent; color: var(--dsw-alias-label-primary);",
+			"  font-family: inherit; font-size: 13px; line-height: 20px; font-weight: 400; cursor: pointer; outline: none; white-space: nowrap;",
+			"  transition: background-color 100ms ease;",
 			"}",
 			".mtt-text-btn:hover:not(:disabled) { background: var(--dsw-alias-interactive-bg-hover); }",
 			".mtt-text-btn:active:not(:disabled) { background: var(--dsw-alias-interactive-bg-active); }",
 			".mtt-text-btn:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }",
 			".mtt-text-btn:disabled { opacity: 0.4; cursor: default; }",
-			".mtt-panel-toolbar .mtt-text-btn { margin-left: -5px; }",
-			".mtt-status-text { font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }",
+			".mtt-status-text { font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-caption); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }",
 			".mtt-status-text[data-error='true'] { color: var(--dsw-alias-state-error-primary); }",
-			".mtt-panel-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 0 0 1px; }",
-			".mtt-empty { padding: 12px 10px 14px; text-align: center; color: var(--dsw-alias-label-secondary); font-size: 12px; line-height: 18px; }",
-			".mtt-empty-hint { margin-top: 3px; font-size: 11px; line-height: 16px; color: var(--dsw-alias-label-tertiary); }",
-			".mtt-row {",
-			"  display: flex; align-items: center; gap: 7px; box-sizing: border-box;",
-			"  padding: 2px 2px 2px 6px; border-radius: var(--dsw-radius-md);",
-			"  transition: background-color 100ms ease;",
-			"}",
-			".mtt-row:hover, .mtt-row[data-dialog-open='true'] { background: var(--dsw-alias-interactive-bg-hover); }",
-			".mtt-row-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 0; }",
-			".mtt-row-name { font-size: 12px; line-height: 16px; font-weight: 500; color: var(--dsw-alias-label-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }",
-			".mtt-row[data-state='off'] .mtt-row-name { color: var(--dsw-alias-label-secondary); }",
-			".mtt-row-meta { display: flex; align-items: center; gap: 4px; font-size: 10px; line-height: 13px; color: var(--dsw-alias-label-secondary); white-space: nowrap; overflow: hidden; }",
-			".mtt-status { display: inline-flex; align-items: center; gap: 3px; flex: 0 0 auto; }",
-			".mtt-dot { width: 5px; height: 5px; border-radius: 50%; corner-shape: round; background: var(--dsw-alias-state-idle-primary); flex: 0 0 auto; }",
-			".mtt-status[data-state='connected'] .mtt-dot { background: var(--dsw-alias-state-success-primary); }",
-			".mtt-status[data-state='connecting'] .mtt-dot, .mtt-status[data-state='reconnecting'] .mtt-dot { background: var(--dsw-alias-state-warn-primary); }",
-			".mtt-status[data-state='failed'] .mtt-dot, .mtt-status[data-state='waiting-credentials'] .mtt-dot, .mtt-status[data-state='waiting-authorization'] .mtt-dot { background: var(--dsw-alias-state-error-primary); }",
-			".mtt-row-expand {",
-			"  flex: 0 0 auto; display: inline-flex; align-items: center; justify-content: center;",
-			"  width: 22px; height: 22px; padding: 0; border: none; border-radius: var(--dsw-radius-sm);",
-			"  background: transparent; color: var(--dsw-alias-label-secondary); cursor: pointer; outline: none;",
-			"}",
-			".mtt-row-expand:hover { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }",
-			".mtt-row-expand:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }",
-			".mtt-row-expand svg { width: 13px; height: 13px; display: block; }",
+			".mtt-note { font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); }",
+			".mtt-empty { padding: 10px 8px; font-size: 12px; line-height: 18px; color: var(--dsw-alias-label-tertiary); }",
 
-			/* 开关：方形轨道 + 方形滑块，紧凑尺寸（24×14） */
+			/* 开关：官方 Switch 同款（36×20 胶囊轨道 + 16px 圆形滑块） */
 			".mtt-switch {",
-			"  box-sizing: border-box; position: relative; flex: 0 0 auto; width: 24px; height: 14px; padding: 2px;",
-			"  border: 0; border-radius: 3px;",
-			"  background: var(--dsw-alias-border-l3); cursor: pointer;",
+			"  box-sizing: border-box; position: relative; flex: 0 0 auto; width: 36px; height: 20px; padding: 2px;",
+			"  border: 0; border-radius: 999px; corner-shape: round;",
+			"  background: var(--dsw-alias-border-l3); cursor: pointer; outline: none;",
 			"}",
-			".mtt-switch[aria-checked='true'] { background: var(--dsw-alias-state-business-primary); }",
+			".mtt-switch[aria-checked='true'] { background: var(--dsw-alias-brand-primary, var(--dsw-alias-state-business-primary)); }",
 			".mtt-switch:disabled { cursor: default; opacity: 0.5; }",
 			".mtt-switch:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }",
-			".mtt-switch-thumb {",
-			"  display: block; width: 10px; height: 10px; border-radius: 2px;",
-			"  background: var(--dsw-alias-label-primary-foreground); transition: transform 120ms ease;",
-			"}",
+			".mtt-switch-thumb { display: block; width: 16px; height: 16px; border-radius: 50%; corner-shape: round; background: var(--dsw-alias-label-primary-foreground); transition: transform 120ms ease; }",
 			".mtt-switch[aria-checked='false'] .mtt-switch-thumb { background: var(--dsw-alias-switch-thumb); }",
-			".mtt-switch[aria-checked='true'] .mtt-switch-thumb { transform: translateX(10px); }",
-
-			/* 二级弹框：与一级浮层同款菜单表面，贴在一级弹框旁，限宽限高、内部滚动 */
-			".mtt-dialog {",
-			"  position: fixed; z-index: 1210; box-sizing: border-box; width: " + DIALOG_WIDTH + "px;",
-			"  max-width: calc(100vw - 24px); max-height: min(60vh, " + DIALOG_MAX_HEIGHT + "px);",
-			"  display: flex; flex-direction: column; padding: 3px;",
-			"  border: 0; border-radius: var(--dsw-radius-lg);",
-			"  --dsw-elevation-stroke-color: var(--dsw-alias-border-l1);",
-			"  background: var(--dsw-menu-surface-fill, var(--dsw-alias-bg-layer-2));",
-			"  -webkit-backdrop-filter: var(--dsw-menu-backdrop-filter, blur(40px) saturate(150%));",
-			"  backdrop-filter: var(--dsw-menu-backdrop-filter, blur(40px) saturate(150%));",
-			"  box-shadow: var(--dsw-elevation-prominent);",
-			"  color: var(--dsw-alias-label-primary); font-family: var(--dsw-font-family, inherit);",
-			"  font-size: 12px; line-height: 18px; outline: none; overflow: hidden;",
-			"  --dsh-scrollbar-thumb: var(--dsw-alias-scrollbar-bg-l2);",
-			"  --dsh-scrollbar-thumb-hover: var(--dsw-alias-scrollbar-hover-l2);",
-			"}",
-			".mtt-dialog:focus { outline: none; }",
-			".mtt-dialog-head {",
-			"  flex: none; display: flex; align-items: flex-start; justify-content: space-between; gap: 6px;",
-			"  padding: 7px 7px 3px 8px;",
-			"}",
-			".mtt-dialog-head-text { min-width: 0; }",
-			".mtt-dialog-title { margin: 0; font-size: 13px; line-height: 18px; font-weight: 500; color: var(--dsw-alias-label-primary); overflow-wrap: anywhere; }",
-			".mtt-dialog-sub { margin-top: 1px; font-size: 11px; line-height: 15px; color: var(--dsw-alias-label-secondary); }",
-			".mtt-banner {",
-			"  flex: none; display: flex; align-items: center; justify-content: space-between; gap: 6px;",
-			"  margin: 0 8px 4px; padding: 4px 5px 4px 8px; border-radius: var(--dsw-radius-sm);",
-			"  background: color-mix(in srgb, var(--dsw-alias-state-warn-primary) 12%, transparent);",
-			"  color: var(--dsw-alias-state-warn-primary); font-size: 11px; line-height: 16px;",
-			"}",
-			".mtt-banner > span { flex: 1 1 auto; min-width: 0; }",
-			".mtt-banner .mtt-text-btn { flex: 0 0 auto; height: 22px; padding: 0 6px; color: inherit; }",
-			".mtt-dialog-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 0 3px 2px; }",
-			".mtt-tool-row {",
-			"  display: flex; align-items: center; gap: 8px; box-sizing: border-box;",
-			"  padding: 4px 4px 4px 6px; border-radius: var(--dsw-radius-md);",
-			"}",
-			".mtt-tool-row:hover { background: var(--dsw-alias-interactive-bg-hover); }",
-			".mtt-all-row {",
-			"  flex: none; margin: 0 3px 2px; padding: 4px 4px 4px 6px;",
-			"  border-bottom: 1px solid var(--dsw-alias-border-l1); border-radius: var(--dsw-radius-md) var(--dsw-radius-md) 0 0;",
-			"}",
-			".mtt-all-row .mtt-tool-name { font-weight: 500; }",
-			".mtt-tool-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 0; }",
-			".mtt-tool-name { font-size: 12px; line-height: 17px; font-weight: 500; color: var(--dsw-alias-label-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }",
-			".mtt-tool-row[data-off='true'] .mtt-tool-name { color: var(--dsw-alias-label-secondary); text-decoration: line-through; }",
-			".mtt-tool-row[data-blocked='true'] .mtt-tool-name { color: var(--dsw-alias-label-secondary); }",
-			".mtt-tool-desc { font-size: 11px; line-height: 15px; color: var(--dsw-alias-label-tertiary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }",
-			"@media (prefers-reduced-motion: reduce) { .mtt-switch-thumb { transition: none; } }"
+			".mtt-switch[aria-checked='true'] .mtt-switch-thumb { transform: translateX(16px); }",
+			"@media (prefers-reduced-motion: reduce) { .mtt-switch-thumb, .mtt-pill-chevron { transition: none; } }"
 		].join("\n");
 
 		/* ------------------------------------------------------------ 纯函数 */
@@ -417,6 +418,16 @@ window.__ModuleLoader__.load({
 			return snapshot.disabledServers.indexOf(name) !== -1;
 		}
 
+		/** 某台服务器下单独被关闭的方法数。 */
+		function localOffCount(snapshot, serverName) {
+			var prefix = "mcp__" + serverName + "__";
+			var count = 0;
+			for (var i = 0; i < snapshot.disabledTools.length; i++) {
+				if (snapshot.disabledTools[i].indexOf(prefix) === 0) count += 1;
+			}
+			return count;
+		}
+
 		/** 某会话被关闭的条目总数（服务器 + 方法，服务器下的方法不重复计）。 */
 		function offCount(snapshot) {
 			var total = snapshot.disabledServers.length;
@@ -439,13 +450,21 @@ window.__ModuleLoader__.load({
 			return typeof status.state === "string" ? status.state : "unknown";
 		}
 
-		function localOffCount(snapshot, serverName) {
-			var prefix = "mcp__" + serverName + "__";
-			var count = 0;
-			for (var i = 0; i < snapshot.disabledTools.length; i++) {
-				if (snapshot.disabledTools[i].indexOf(prefix) === 0) count += 1;
-			}
-			return count;
+		/** 状态标签的色调（与参考面板的 Tag tone 语言一致）。 */
+		function tagTone(stateKey) {
+			if (stateKey === "connected") return "";
+			if (stateKey === "failed") return "error";
+			if (stateKey === "connecting" || stateKey === "reconnecting" || stateKey === "waiting-credentials" || stateKey === "waiting-authorization") return "warn";
+			return "";
+		}
+
+		/** 方法筛选：名称或描述包含关键字（不区分大小写）。 */
+		function filterMethods(tools, query) {
+			var needle = typeof query === "string" ? query.trim().toLowerCase() : "";
+			if (needle === "") return tools;
+			return tools.filter(function (tool) {
+				return tool.method.toLowerCase().indexOf(needle) !== -1 || tool.description.toLowerCase().indexOf(needle) !== -1;
+			});
 		}
 
 		/* ------------------------------------------------------------ 存储 */
@@ -472,11 +491,10 @@ window.__ModuleLoader__.load({
 		}
 
 		/**
-		 * 全局 store：快照 + 一级浮层 + 二级弹框状态，供 pill 与 overlay 两个槽位共享。
+		 * 全局 store：快照 + 卡片开关状态 + 下钻到的服务器 + 搜索词，供 pill 与 overlay 两个槽位共享。
 		 */
 		function createStore() {
 			var state = {
-				// 快照按会话隔离：初始不带任何缓存；setCurrentSession() 才用该会话自己的缓存/宿主响应。
 				snapshot: emptySnapshot(),
 				open: false,
 				anchor: null,
@@ -485,7 +503,8 @@ window.__ModuleLoader__.load({
 				error: null,
 				pending: {},
 				notice: null,
-				dialogServer: null
+				expandedServer: null,
+				query: ""
 			};
 			var listeners = new Set();
 			var requestSeq = 0;
@@ -629,6 +648,16 @@ window.__ModuleLoader__.load({
 				});
 			}
 
+			/** 依次把多台服务器设为开/关（底部「全部关闭」等批量动作）。 */
+			function setServers(sessionId, names, enabled) {
+				if (!Array.isArray(names) || names.length === 0) return Promise.resolve(true);
+				var chain = Promise.resolve(true);
+				names.forEach(function (name) {
+					chain = chain.then(function () { return setServer(sessionId, name, enabled); });
+				});
+				return chain;
+			}
+
 			function setTool(sessionId, tool, enabled) {
 				return mutate({ op: "setTool", sessionId: sessionId, tool: tool, enabled: enabled }, function (prev) {
 					var list = prev.disabledTools.slice();
@@ -642,7 +671,7 @@ window.__ModuleLoader__.load({
 				});
 			}
 
-			/** 一台服务器的全部方法一次性设为开/关（不受下面单个开关当前状态影响）。 */
+			/** 指定的一组方法一次性设为开/关（「全部方法」总开关与底部动作共用）。 */
 			function setServerTools(sessionId, server, tools, enabled) {
 				if (!Array.isArray(tools)) return Promise.resolve(false);
 				return mutate({ op: "setServerTools", sessionId: sessionId, server: server, tools: tools.slice(), enabled: enabled }, function (prev) {
@@ -664,14 +693,14 @@ window.__ModuleLoader__.load({
 			}
 
 			function open(anchor, sessionId) {
-				setState({ open: true, anchor: anchor || null, sessionId: sessionId || state.sessionId, dialogServer: null });
+				setState({ open: true, anchor: anchor || null, sessionId: sessionId || state.sessionId, expandedServer: null, query: "" });
 				// 打开面板时静默刷新：保留已有快照，不闪「刷新中…」。
 				void load(sessionId || state.sessionId, { silent: true });
 			}
 
 			function close() {
 				if (!state.open) return;
-				setState({ open: false, anchor: null, dialogServer: null });
+				setState({ open: false, anchor: null, expandedServer: null, query: "" });
 			}
 
 			function toggle(anchor, sessionId) {
@@ -679,25 +708,29 @@ window.__ModuleLoader__.load({
 				else open(anchor, sessionId);
 			}
 
-			function openDialog(serverName) {
-				if (!state.open) return;
-				setState({ dialogServer: serverName });
+			function openMethods(serverName) {
+				if (!state.open || typeof serverName !== "string") return;
+				setState({ expandedServer: serverName, query: "" });
 			}
 
-			function closeDialog() {
-				if (state.dialogServer === null) return;
-				setState({ dialogServer: null });
+			function closeMethods() {
+				if (state.expandedServer === null && state.query === "") return;
+				setState({ expandedServer: null, query: "" });
+			}
+
+			function setQuery(text) {
+				setState({ query: typeof text === "string" ? text : "" });
 			}
 
 			/**
-			 * 记录/清除当前会话（由 pill 组件上报）；会话切换时关闭浮层与弹框，
+			 * 记录/清除当前会话（由 pill 组件上报）；会话切换时关闭面板，
 			 * 丢弃上一个会话的关闭状态并用本会话缓存/宿主数据重建快照。
 			 */
 			function setCurrentSession(sessionId) {
 				var sid = typeof sessionId === "string" && sessionId !== "" ? sessionId : null;
 				if (state.sessionId === sid) return;
 				if (sid === null) {
-					setState({ sessionId: null, open: false, anchor: null, dialogServer: null, snapshot: emptySnapshot() });
+					setState({ sessionId: null, open: false, anchor: null, expandedServer: null, query: "", snapshot: emptySnapshot() });
 					return;
 				}
 				// 先用本会话自己的缓存兜底（缓存带 sessionId 校验），没有则空快照，随后拉宿主。
@@ -706,7 +739,8 @@ window.__ModuleLoader__.load({
 					sessionId: sid,
 					open: false,
 					anchor: null,
-					dialogServer: null,
+					expandedServer: null,
+					query: "",
 					snapshot: cached !== null ? cached : Object.assign(emptySnapshot(), { sessionId: sid })
 				});
 				// 有本会话缓存时静默刷新，避免每次切换会话/挂载都闪一下「读取中」。
@@ -720,9 +754,11 @@ window.__ModuleLoader__.load({
 				open: open,
 				close: close,
 				toggle: toggle,
-				openDialog: openDialog,
-				closeDialog: closeDialog,
+				openMethods: openMethods,
+				closeMethods: closeMethods,
+				setQuery: setQuery,
 				setServer: setServer,
+				setServers: setServers,
 				setServerTools: setServerTools,
 				setTool: setTool,
 				reset: reset,
@@ -758,9 +794,9 @@ window.__ModuleLoader__.load({
 			);
 		}
 
-		function IconClose() {
+		function IconChevronDown() {
 			return h("svg", { viewBox: "0 0 16 16", "aria-hidden": "true", focusable: "false" },
-				h("path", { d: "M4 4l8 8M12 4l-8 8", fill: "none", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round" })
+				h("path", { d: "M4 6.2l4 4 4-4", fill: "none", stroke: "currentColor", strokeWidth: 1.6, strokeLinecap: "round", strokeLinejoin: "round" })
 			);
 		}
 
@@ -770,10 +806,23 @@ window.__ModuleLoader__.load({
 			);
 		}
 
+		function IconChevronLeft() {
+			return h("svg", { viewBox: "0 0 16 16", "aria-hidden": "true", focusable: "false" },
+				h("path", { d: "M10 3.5L5.5 8 10 12.5", fill: "none", stroke: "currentColor", strokeWidth: 1.6, strokeLinecap: "round", strokeLinejoin: "round" })
+			);
+		}
+
+		function IconSearch() {
+			return h("svg", { viewBox: "0 0 16 16", "aria-hidden": "true", focusable: "false" },
+				h("circle", { cx: 7, cy: 7, r: 4.2, fill: "none", stroke: "currentColor", strokeWidth: 1.4 }),
+				h("path", { d: "M10.2 10.2l3.3 3.3", fill: "none", stroke: "currentColor", strokeWidth: 1.4, strokeLinecap: "round" })
+			);
+		}
+
 		/* ------------------------------------------------------------ 控件 */
 
 		/**
-		 * 官方 Switch 同款：role="switch" + aria-checked，36×20，外观完全由 CSS token 驱动。
+		 * 官方 Switch 同款：role="switch" + aria-checked，36×20 胶囊轨道 + 16px 圆形滑块。
 		 */
 		function Switch(props) {
 			return h("button", {
@@ -791,8 +840,29 @@ window.__ModuleLoader__.load({
 			}, h("span", { className: "mtt-switch-thumb" }));
 		}
 
+		/** 搜索框（官方 Input 视觉）：图标 + 输入框。 */
+		function SearchBox(props) {
+			return h("div", { className: "mtt-search" },
+				h("span", { className: "mtt-search-icon", "aria-hidden": "true" }, h(IconSearch, null)),
+				h("input", {
+					className: "mtt-search-input",
+					type: "text",
+					placeholder: props.placeholder,
+					"aria-label": props.placeholder,
+					value: props.value,
+					onChange: function (event) { props.onChange(event.target.value); },
+					onKeyDown: function (event) {
+						if (event.key === "Escape" && props.onEscape !== undefined) {
+							event.stopPropagation();
+							props.onEscape();
+						}
+					}
+				})
+			);
+		}
+
 		/**
-		 * 输入框工具行入口胶囊。
+		 * 输入框工具行入口胶囊：文案「MCP」；有被关闭项时显示数量（caption 色调）。
 		 */
 		function McpPill(props) {
 			var open = props.open;
@@ -801,7 +871,6 @@ window.__ModuleLoader__.load({
 			var t = props.t;
 			var buttonRef = useRef(null);
 			var count = offCount(snapshot);
-			var dim = count > 0;
 			var aligned = sessionId === undefined || sessionId === null || snapshot.sessionId === sessionId;
 
 			useEffect(function () {
@@ -822,17 +891,171 @@ window.__ModuleLoader__.load({
 				"aria-expanded": open ? "true" : "false",
 				title: title,
 				"data-open": open ? "true" : "false",
-				"data-dim": dim ? "true" : "false",
 				onClick: onClick
 			},
 				h(IconMcp, null),
 				h("span", null, t("pill.label")),
-				aligned && count > 0 ? h("span", { className: "mtt-badge", "aria-hidden": "true" }, String(count)) : null
+				aligned && count > 0 ? h("span", { className: "mtt-badge", "data-tone": "warn", "aria-hidden": "true" }, String(count)) : null,
+				h("span", { className: "mtt-pill-chevron", "data-open": open ? "true" : "false", "aria-hidden": "true" }, h(IconChevronDown, null))
 			);
 		}
 
 		/**
-		 * 一级浮层：MCP 服务器清单。点击右侧箭头打开二级弹框（MethodsDialog）。
+		 * 方法页（卡片内下钻的第二页）：返回按钮 + 服务器名 + 计数；搜索；服务器关闭提示；
+		 * 「全部方法」总开关；逐方法开关；底部对当前筛选结果的全开/全关。
+		 */
+		function MethodsPane(props) {
+			var snapshot = props.snapshot;
+			var server = props.server;
+			var sessionId = props.sessionId;
+			var query = props.query;
+			var pending = props.pending;
+			var notice = props.notice;
+			var t = props.t;
+			var store = props.store;
+
+			var hasSession = typeof sessionId === "string" && sessionId !== "";
+			var off = serverDisabled(snapshot, server.name);
+			var stateKey = statusKey(server.status);
+			var statusText = t("status." + stateKey) !== "status." + stateKey ? t("status." + stateKey) : t("status.unknown");
+			var total = server.tools.length;
+			var onCount = total - localOffCount(snapshot, server.name);
+			var shown = filterMethods(server.tools, query);
+			var allMethodsOn = !off && total > 0 && server.tools.every(function (tool) {
+				return snapshot.disabledTools.indexOf(tool.name) === -1;
+			});
+			var busyKey = function (key) { return pending[key] === true; };
+			var allBusy = busyKey("server-tools:" + server.name);
+			var allNames = server.tools.map(function (tool) { return tool.name; });
+			var shownNames = shown.map(function (tool) { return tool.name; });
+
+			var rows;
+			if (total === 0) {
+				rows = h("div", { className: "mtt-empty" }, t("methods.noTools"));
+			} else if (shown.length === 0) {
+				rows = h("div", { className: "mtt-empty" }, t("methods.noMatches"));
+			} else {
+				rows = shown.map(function (tool) {
+					var toolOff = snapshot.disabledTools.indexOf(tool.name) !== -1;
+					var checked = !off && !toolOff;
+					return h("div", {
+						key: tool.name,
+						className: "mtt-tool-row",
+						"data-tool": tool.name,
+						"data-off": toolOff ? "true" : "false",
+						"data-blocked": off ? "true" : "false"
+					},
+						h("div", { className: "mtt-tool-text" },
+							h("div", { className: "mtt-tool-name", title: tool.method }, tool.method),
+							tool.description !== "" ? h("div", { className: "mtt-tool-desc", title: tool.description }, tool.description) : null
+						),
+						h(Switch, {
+							checked: checked,
+							label: t("tool.switch", { name: tool.method }),
+							title: off ? t("tool.blockedByServer") : t("tool.switch", { name: tool.method }),
+							disabled: off || !hasSession || busyKey("tool:" + tool.name),
+							onChange: function (next) {
+								if (!hasSession || off) return;
+								void store.setTool(sessionId, tool.name, next);
+							}
+						})
+					);
+				});
+			}
+
+			var masterRow = total === 0 ? null : h("div", {
+				className: "mtt-tool-row mtt-all-row",
+				"data-all-methods": "true",
+				"data-off": allMethodsOn ? "false" : "true",
+				"data-blocked": off ? "true" : "false"
+			},
+				h("div", { className: "mtt-tool-text" },
+					h("div", { className: "mtt-tool-name" }, t("methods.allMethods")),
+					h("div", { className: "mtt-tool-desc" }, t("methods.allMethodsSub", { n: total }))
+				),
+				h(Switch, {
+					checked: allMethodsOn,
+					label: t("methods.allMethods"),
+					title: off ? t("tool.blockedByServer") : t("methods.allMethods"),
+					disabled: off || !hasSession || allBusy,
+					onChange: function (next) {
+						if (!hasSession || off) return;
+						void store.setServerTools(sessionId, server.name, allNames, next);
+					}
+				})
+			);
+
+			return h(Fragment, null,
+				h("div", { className: "mtt-head" },
+					h("button", {
+						type: "button",
+						className: "mtt-back",
+						title: t("dialog.back"),
+						"aria-label": t("dialog.back"),
+						onClick: function () { store.closeMethods(); }
+					}, h(IconChevronLeft, null)),
+					h("span", { className: "mtt-head-title", title: server.name }, server.name),
+					h("span", {
+						className: "mtt-head-count",
+						title: t("server.countTitle", { on: onCount, total: total })
+					}, "(" + onCount + "/" + total + ")"),
+					server.managed ? h("span", { className: "mtt-tag", "data-tone": tagTone(stateKey) }, statusText) : null
+				),
+				h("div", { className: "mtt-divider" }),
+				off ? h("div", { className: "mtt-banner", role: "status" },
+					h("span", null, t("methods.serverOff")),
+					h("button", {
+						type: "button",
+						className: "mtt-text-btn",
+						disabled: !hasSession || busyKey("server:" + server.name),
+						onClick: function () {
+							if (!hasSession) return;
+							void store.setServer(sessionId, server.name, true);
+						}
+					}, t("methods.enableServer"))
+				) : null,
+				total > 0 ? h(SearchBox, {
+					placeholder: t("methods.search"),
+					value: query,
+					onChange: function (text) { store.setQuery(text); }
+				}) : null,
+				masterRow,
+				h("div", { className: "mtt-panel-body", role: "group", "aria-label": t("dialog.title", { name: server.name }) }, rows),
+				total === 0 ? null : h("div", { className: "mtt-foot" },
+					h("div", { className: "mtt-foot-actions" },
+						h("button", {
+							type: "button",
+							className: "mtt-text-btn",
+							disabled: off || !hasSession || allBusy || shown.length === 0,
+							onClick: function () {
+								if (!hasSession || off) return;
+								void store.setServerTools(sessionId, server.name, shownNames, true);
+							}
+						}, t("footer.allOn")),
+						h("button", {
+							type: "button",
+							className: "mtt-text-btn",
+							disabled: off || !hasSession || allBusy || shown.length === 0,
+							onClick: function () {
+								if (!hasSession || off) return;
+								void store.setServerTools(sessionId, server.name, shownNames, false);
+							}
+						}, t("footer.allOff"))
+					),
+					notice !== null && notice !== undefined
+						? h("span", {
+							className: "mtt-status-text",
+							"data-error": notice.kind === "error" ? "true" : "false",
+							role: "status",
+							"aria-live": "polite"
+						}, notice.text)
+						: null
+				)
+			);
+		}
+
+		/**
+		 * 菜单卡片：根据 store.expandedServer 显示服务器列表页或方法页。
 		 */
 		function McpPanel(props) {
 			var snapshot = props.snapshot;
@@ -841,12 +1064,13 @@ window.__ModuleLoader__.load({
 			var error = props.error;
 			var notice = props.notice;
 			var pending = props.pending;
+			var query = typeof props.query === "string" ? props.query : "";
+			var expandedServer = props.expandedServer;
 			var t = props.t;
 			var store = props.store;
 			var anchor = props.anchor;
-			var dialogServer = props.dialogServer;
-
 			var panelRef = props.panelRef;
+
 			var posState = useState({ top: 0, left: 0, maxHeight: PANEL_MAX_HEIGHT, placement: "top" });
 			var pos = posState[0];
 			var setPos = posState[1];
@@ -861,14 +1085,20 @@ window.__ModuleLoader__.load({
 				if (rect === null) return;
 				var width = Math.min(PANEL_WIDTH, vw - 2 * VIEWPORT_MARGIN);
 				var left = Math.min(Math.max(VIEWPORT_MARGIN, rect.left), Math.max(VIEWPORT_MARGIN, vw - width - VIEWPORT_MARGIN));
-				var height = el.offsetHeight || 240;
-				var spaceAbove = rect.top - VIEWPORT_MARGIN - 6;
-				var spaceBelow = vh - rect.bottom - VIEWPORT_MARGIN - 6;
-				var desiredMax = Math.min(PANEL_MAX_HEIGHT, Math.max(140, vh * 0.7));
-				var placement = spaceAbove >= Math.min(height, desiredMax) ? "top" : (spaceBelow >= Math.min(height, desiredMax) ? "bottom" : (spaceAbove >= spaceBelow ? "top" : "bottom"));
-				var maxHeight = Math.max(96, Math.min(desiredMax, placement === "top" ? spaceAbove : spaceBelow));
+				var height = el.offsetHeight || 360;
+				var desiredMax = Math.min(PANEL_MAX_HEIGHT, Math.max(160, vh - 2 * VIEWPORT_MARGIN));
+				var spaceAbove = rect.top - VIEWPORT_MARGIN - PANEL_GAP;
+				var spaceBelow = vh - rect.bottom - VIEWPORT_MARGIN - PANEL_GAP;
+				var target = Math.min(height, desiredMax);
+				var placement;
+				if (spaceAbove >= target) placement = "top";
+				else if (spaceBelow >= target) placement = "bottom";
+				else placement = spaceAbove >= spaceBelow ? "top" : "bottom";
+				var maxHeight = Math.max(120, Math.min(desiredMax, placement === "top" ? spaceAbove : spaceBelow));
 				var usableHeight = Math.min(height, maxHeight);
-				var top = placement === "top" ? Math.max(VIEWPORT_MARGIN, rect.top - 6 - usableHeight) : Math.min(rect.bottom + 6, vh - VIEWPORT_MARGIN - usableHeight);
+				var top = placement === "top"
+					? Math.max(VIEWPORT_MARGIN, rect.top - PANEL_GAP - usableHeight)
+					: Math.min(rect.bottom + PANEL_GAP, vh - VIEWPORT_MARGIN - usableHeight);
 				setPos({ top: Math.round(top), left: Math.round(left), maxHeight: Math.round(maxHeight), placement: placement });
 			}, [anchor, panelRef]);
 
@@ -892,9 +1122,9 @@ window.__ModuleLoader__.load({
 					window.removeEventListener("resize", onScroll);
 					document.removeEventListener("scroll", onScroll, true);
 				};
-			}, [props.open, reposition]);
+			}, [props.open, reposition, expandedServer, query]);
 
-			// 点击外部关闭（面板、锚点按钮、二级弹框之外）。
+			// 点击外部关闭（面板、触发器之外）。
 			useEffect(function () {
 				if (!props.open) return undefined;
 				var onPointerDown = function (event) {
@@ -903,7 +1133,6 @@ window.__ModuleLoader__.load({
 					if (panelRef.current !== null && panelRef.current.contains(target)) return;
 					var a = anchor;
 					if (a instanceof Node && a.contains(target)) return;
-					if (target instanceof Element && target.closest("[data-mtt-dialog]") !== null) return;
 					store.close();
 				};
 				document.addEventListener("pointerdown", onPointerDown, true);
@@ -912,15 +1141,15 @@ window.__ModuleLoader__.load({
 				};
 			}, [props.open, anchor, store, panelRef]);
 
-			// Esc：优先关闭二级弹框，其次关闭一级浮层并归还焦点。
+			// Esc：方法页先返回服务器列表，列表页再关闭卡片并把焦点还给触发器。
 			useEffect(function () {
 				if (!props.open) return undefined;
 				var onKeyDown = function (event) {
 					if (event.key !== "Escape") return;
 					event.preventDefault();
 					event.stopPropagation();
-					if (dialogServer !== null) {
-						store.closeDialog();
+					if (expandedServer !== null && expandedServer !== undefined) {
+						store.closeMethods();
 					} else {
 						store.close();
 						try {
@@ -934,52 +1163,16 @@ window.__ModuleLoader__.load({
 				return function () {
 					document.removeEventListener("keydown", onKeyDown, true);
 				};
-			}, [props.open, dialogServer, anchor, store]);
+			}, [props.open, expandedServer, anchor, store]);
 
-			// 打开时把焦点移入浮层，避免影响输入框。
+			// 打开或切换页面后把焦点移入卡片，避免影响输入框。
 			useEffect(function () {
-				if (!props.open || dialogServer !== null) return;
+				if (!props.open) return;
 				var el = panelRef.current;
 				if (el !== null && typeof el.focus === "function") {
 					try { el.focus({ preventScroll: true }); } catch (e) { /* 忽略 */ }
 				}
-			}, [props.open, dialogServer]);
-
-			// 二级弹框打开后：鼠标离开一级列表（且未进入二级弹框）自动关闭二级弹框。
-			useEffect(function () {
-				if (!props.open || dialogServer === null) return undefined;
-				var hoverTimer = null;
-				var clearHover = function () {
-					if (hoverTimer !== null) {
-						clearTimeout(hoverTimer);
-						hoverTimer = null;
-					}
-				};
-				var scheduleClose = function () {
-					clearHover();
-					hoverTimer = setTimeout(function () {
-						hoverTimer = null;
-						store.closeDialog();
-					}, 220);
-				};
-				var onMove = function (event) {
-					var target = event.target;
-					if (!(target instanceof Node)) return;
-					var panelEl = panelRef.current;
-					var dialogEl = document.querySelector("[data-mtt-dialog]");
-					if (panelEl !== null && panelEl.contains(target)) { clearHover(); return; }
-					if (dialogEl !== null && dialogEl.contains(target)) { clearHover(); return; }
-					// 指针还在锚点胶囊上时也不关，方便停留/再次点击。
-					var a = anchor;
-					if (a instanceof Node && a.contains(target)) { clearHover(); return; }
-					if (hoverTimer === null) scheduleClose();
-				};
-				document.addEventListener("pointermove", onMove, true);
-				return function () {
-					clearHover();
-					document.removeEventListener("pointermove", onMove, true);
-				};
-			}, [props.open, dialogServer, anchor, store, panelRef]);
+			}, [props.open, expandedServer]);
 
 			if (!props.open) return null;
 
@@ -987,6 +1180,53 @@ window.__ModuleLoader__.load({
 			var totalServers = snapshot.servers.length;
 			var anyOff = offCount(snapshot) > 0;
 			var busyKey = function (key) { return pending[key] === true; };
+			var server = null;
+			if (expandedServer !== null && expandedServer !== undefined) {
+				for (var i = 0; i < totalServers; i++) {
+					if (snapshot.servers[i].name === expandedServer) {
+						server = snapshot.servers[i];
+						break;
+					}
+				}
+			}
+
+			var panelStyle = {
+				top: pos.top + "px",
+				left: pos.left + "px",
+				maxHeight: pos.maxHeight + "px"
+			};
+
+			if (server !== null) {
+				return h("div", {
+					ref: panelRef,
+					className: "mtt-panel",
+					role: "dialog",
+					"aria-modal": "false",
+					"aria-label": t("dialog.title", { name: server.name }),
+					"data-mtt-panel": "",
+					"data-pane": "methods",
+					"data-placement": pos.placement,
+					tabIndex: -1,
+					style: panelStyle
+				}, h(MethodsPane, {
+					snapshot: snapshot,
+					server: server,
+					sessionId: sessionId,
+					query: query,
+					pending: pending,
+					notice: notice,
+					t: t,
+					store: store
+				}));
+			}
+
+			var filterable = totalServers > LIST_FILTER_AT;
+			var needle = filterable ? query.trim().toLowerCase() : "";
+			var shownServers = needle === ""
+				? snapshot.servers
+				: snapshot.servers.filter(function (item) { return item.name.toLowerCase().indexOf(needle) !== -1; });
+			var onServers = snapshot.servers.filter(function (item) { return !serverDisabled(snapshot, item.name); }).length;
+			var onServerNames = snapshot.servers.filter(function (item) { return !serverDisabled(snapshot, item.name); }).map(function (item) { return item.name; });
 
 			var body;
 			if (error !== null && totalServers === 0) {
@@ -1003,58 +1243,90 @@ window.__ModuleLoader__.load({
 					h("div", null, t("panel.empty")),
 					h("div", { className: "mtt-empty-hint" }, t("panel.emptyHint"))
 				);
+			} else if (shownServers.length === 0) {
+				body = h("div", { className: "mtt-empty" }, t("list.noMatches"));
 			} else {
-				body = snapshot.servers.map(function (server) {
-					var off = serverDisabled(snapshot, server.name);
-					var stateKey = statusKey(server.status);
+				body = shownServers.map(function (item) {
+					var off = serverDisabled(snapshot, item.name);
+					var stateKey = statusKey(item.status);
 					var statusText = t("status." + stateKey) !== "status." + stateKey ? t("status." + stateKey) : t("status.unknown");
-					var localOff = localOffCount(snapshot, server.name);
-					var dialogOpen = dialogServer === server.name;
+					var totalTools = item.tools.length;
+					var onTools = totalTools - localOffCount(snapshot, item.name);
+					var canExpand = totalTools > 0;
 					return h("div", {
-						key: server.name,
+						key: item.name,
 						className: "mtt-row",
-						"data-server": server.name,
-						"data-state": off ? "off" : "on",
-						"data-dialog-open": dialogOpen ? "true" : "false",
-						onMouseEnter: function () {
-							// 二级弹框已打开时，悬停到别的服务器自动切换过去；未打开时不响应悬停。
-							if (dialogServer !== null && dialogServer !== server.name) store.openDialog(server.name);
-						}
+						"data-server": item.name,
+						"data-state": off ? "off" : "on"
 					},
-						h("div", { className: "mtt-row-text" },
-							h("div", { className: "mtt-row-name", title: server.name }, server.name),
-							h("div", { className: "mtt-row-meta" },
-								server.managed ? h("span", { className: "mtt-status", "data-state": stateKey },
-									h("span", { className: "mtt-dot", "aria-hidden": "true" }),
-									h("span", null, statusText)
-								) : null,
-								h("span", null, t("server.tools", { n: server.tools.length })),
-								off ? h("span", null, "· " + t("server.allDisabled"))
-									: (localOff > 0 ? h("span", null, "· " + t("server.disabledCount", { n: localOff })) : null)
+						canExpand
+							? h("button", {
+								type: "button",
+								className: "mtt-expander",
+								"aria-haspopup": "dialog",
+								"aria-expanded": "false",
+								"aria-label": t("server.expand", { name: item.name }),
+								title: t("server.expand", { name: item.name }),
+								onClick: function () { store.openMethods(item.name); }
+							}, h(IconChevronRight, null))
+							: h("span", { className: "mtt-expander-placeholder", "aria-hidden": "true" }),
+						h("div", { className: "mtt-row-main" },
+							h("div", { className: "mtt-row-title" },
+								h("span", { className: "mtt-dot", "data-state": stateKey, "aria-hidden": "true" }),
+								h("span", { className: "mtt-name" + (off ? " mtt-name-off" : ""), title: item.name }, item.name),
+								item.managed ? h("span", { className: "mtt-tag", "data-tone": tagTone(stateKey) }, statusText) : null,
+								h("span", {
+									className: "mtt-count",
+									title: off ? t("server.allDisabled") : t("server.countTitle", { on: onTools, total: totalTools })
+								}, "(" + onTools + "/" + totalTools + ")")
 							)
 						),
 						h(Switch, {
 							checked: !off,
-							label: t("server.switch", { name: server.name }),
-							title: off ? t("server.allDisabled") : t("server.switch", { name: server.name }),
-							disabled: busyKey("server:" + server.name) || !hasSession,
+							label: t("server.switch", { name: item.name }),
+							title: off ? t("server.allDisabled") : t("server.switch", { name: item.name }),
+							disabled: busyKey("server:" + item.name) || !hasSession,
 							onChange: function (next) {
 								if (!hasSession) return;
-								void store.setServer(sessionId, server.name, next);
+								void store.setServer(sessionId, item.name, next);
 							}
-						}),
-						h("button", {
-							type: "button",
-							className: "mtt-row-expand",
-							"aria-haspopup": "dialog",
-							"aria-expanded": dialogOpen ? "true" : "false",
-							"aria-label": t("server.expand", { name: server.name }),
-							title: t("server.expand", { name: server.name }),
-							onClick: function () { store.openDialog(server.name); }
-						}, h(IconChevronRight, null))
+						})
 					);
 				});
 			}
+
+			var searchEl = filterable ? h(SearchBox, {
+				placeholder: t("list.filter"),
+				value: query,
+				onChange: function (text) { store.setQuery(text); }
+			}) : null;
+
+			var footerEl = h("div", { className: "mtt-foot" },
+				h("div", { className: "mtt-foot-actions" },
+					h("button", {
+						type: "button",
+						className: "mtt-text-btn",
+						title: t("panel.resetTitle"),
+						disabled: !anyOff || !hasSession,
+						onClick: function () { if (hasSession) void store.reset(sessionId); }
+					}, t("panel.reset")),
+					h("button", {
+						type: "button",
+						className: "mtt-text-btn",
+						title: t("panel.allOffTitle"),
+						disabled: onServerNames.length === 0 || !hasSession,
+						onClick: function () { if (hasSession) void store.setServers(sessionId, onServerNames, false); }
+					}, t("panel.allOff"))
+				),
+				notice !== null && notice !== undefined
+					? h("span", {
+						className: "mtt-status-text",
+						"data-error": notice.kind === "error" ? "true" : "false",
+						role: "status",
+						"aria-live": "polite"
+					}, notice.text)
+					: null
+			);
 
 			return h("div", {
 				ref: panelRef,
@@ -1063,16 +1335,18 @@ window.__ModuleLoader__.load({
 				"aria-modal": "false",
 				"aria-label": t("panel.title"),
 				"data-mtt-panel": "",
-				tabIndex: -1,
+				"data-pane": "servers",
 				"data-placement": pos.placement,
-				style: { top: pos.top + "px", left: pos.left + "px", maxHeight: pos.maxHeight + "px" }
+				tabIndex: -1,
+				style: panelStyle
 			},
-				h("div", { className: "mtt-panel-head" },
-					h("div", null,
-						h("div", { className: "mtt-panel-title" }, t("panel.title")),
-						h("div", { className: "mtt-panel-sub" }, t("panel.subtitle"))
-					),
-					h("div", { className: "mtt-panel-actions" },
+				h("div", { className: "mtt-head" },
+					h("span", { className: "mtt-head-title" }, t("panel.heading")),
+					h("span", {
+						className: "mtt-head-count",
+						title: t("panel.countTitle", { on: onServers, total: totalServers })
+					}, onServers + "/" + totalServers),
+					h("div", { className: "mtt-head-actions" },
 						h("button", {
 							type: "button",
 							className: "mtt-icon-btn",
@@ -1080,258 +1354,14 @@ window.__ModuleLoader__.load({
 							"aria-label": t("panel.refresh"),
 							disabled: loading || !hasSession,
 							onClick: function () { void store.load(sessionId, { silent: true }); }
-						}, h(IconRefresh, null)),
-						h("button", {
-							type: "button",
-							className: "mtt-icon-btn",
-							title: t("panel.close"),
-							"aria-label": t("panel.close"),
-							onClick: function () { store.close(); }
-						}, h(IconClose, null))
+						}, h(IconRefresh, null))
 					)
 				),
-				h("div", { className: "mtt-panel-toolbar" },
-					h("button", {
-						type: "button",
-						className: "mtt-text-btn",
-						title: t("panel.resetTitle"),
-						disabled: !anyOff || !hasSession,
-						onClick: function () { if (hasSession) void store.reset(sessionId); }
-					}, t("panel.reset")),
-					h("span", {
-						className: "mtt-status-text",
-						"data-error": notice !== null && notice.kind === "error" ? "true" : "false",
-						role: "status",
-						"aria-live": "polite"
-					}, notice !== null ? notice.text : "")
-				),
-				!hasSession && totalServers > 0 ? h("div", { className: "mtt-empty", style: { padding: "4px 12px 8px", textAlign: "left", fontSize: 12 } }, t("panel.sessionMissing")) : null,
-				h("div", { className: "mtt-panel-body" }, body)
-			);
-		}
-
-		/**
-		 * 二级弹框：某个 MCP 服务器的逐方法开关。与一级浮层同款菜单表面，
-		 * 贴在它旁边（优先右侧，空间不足翻到左侧；上下与一级对齐并限制高度、内部滚动）。
-		 * 无遮罩：点击外部会连同二级一起收起，Esc 先关二级。
-		 */
-		function MethodsDialog(props) {
-			var snapshot = props.snapshot;
-			var sessionId = props.sessionId;
-			var server = props.server;
-			var pending = props.pending;
-			var t = props.t;
-			var store = props.store;
-			var anchor = props.anchor;
-			var panelRef = props.panelRef;
-			if (server === undefined || server === null) return null;
-
-			var hasSession = typeof sessionId === "string" && sessionId !== "";
-			var off = serverDisabled(snapshot, server.name);
-			var stateKey = statusKey(server.status);
-			var statusText = t("status." + stateKey) !== "status." + stateKey ? t("status." + stateKey) : t("status.unknown");
-			var busyKey = function (key) { return pending[key] === true; };
-
-			var dialogRef = useRef(null);
-			var previousFocusRef = useRef(null);
-			var posState = useState({ top: 0, left: 0, maxHeight: DIALOG_MAX_HEIGHT, placement: "right" });
-			var pos = posState[0];
-			var setPos = posState[1];
-
-			var reposition = useCallback(function () {
-				var el = dialogRef.current;
-				var a = anchor;
-				if (el === null || a === undefined || a === null) return;
-				var vw = window.innerWidth;
-				var vh = window.innerHeight;
-				var rect = typeof a.getBoundingClientRect === "function" ? a.getBoundingClientRect() : null;
-				if (rect === null) return;
-				var width = Math.min(DIALOG_WIDTH, vw - 2 * VIEWPORT_MARGIN);
-				var gap = 6;
-				var panelRect = panelRef.current !== null ? panelRef.current.getBoundingClientRect() : null;
-				var ref = panelRect !== null && panelRect.width > 0 ? panelRect : rect;
-				var spaceRight = vw - ref.right - VIEWPORT_MARGIN - gap;
-				var spaceLeft = ref.left - VIEWPORT_MARGIN - gap;
-				var placement = spaceRight >= width || spaceRight >= spaceLeft ? "right" : "left";
-				var left = placement === "right"
-					? ref.right + gap
-					: ref.left - gap - width;
-				left = Math.min(Math.max(VIEWPORT_MARGIN, left), Math.max(VIEWPORT_MARGIN, vw - width - VIEWPORT_MARGIN));
-				var height = el.offsetHeight || 240;
-				var desiredMax = Math.min(DIALOG_MAX_HEIGHT, Math.max(120, vh - 2 * VIEWPORT_MARGIN));
-				// 顶边尽量与一级弹框齐平，再夹在视口内。
-				var preferredTop = panelRect !== null && panelRect.height > 0 ? panelRect.top : rect.top;
-				var top = Math.min(Math.max(VIEWPORT_MARGIN, preferredTop), Math.max(VIEWPORT_MARGIN, vh - VIEWPORT_MARGIN - Math.min(height, desiredMax)));
-				var maxHeight = Math.max(96, Math.min(desiredMax, vh - top - VIEWPORT_MARGIN));
-				setPos({ top: Math.round(top), left: Math.round(left), maxHeight: Math.round(maxHeight), placement: placement });
-			}, [anchor, panelRef]);
-
-			useLayoutEffect(function () {
-				reposition();
-				var el = dialogRef.current;
-				var ro = null;
-				if (typeof ResizeObserver !== "undefined" && el !== null) {
-					ro = new ResizeObserver(function () { reposition(); });
-					ro.observe(el);
-				}
-				var onScroll = function (event) {
-					if (el !== null && event && event.target instanceof Node && el.contains(event.target)) return;
-					reposition();
-				};
-				window.addEventListener("resize", onScroll);
-				document.addEventListener("scroll", onScroll, true);
-				return function () {
-					if (ro !== null) ro.disconnect();
-					window.removeEventListener("resize", onScroll);
-					document.removeEventListener("scroll", onScroll, true);
-				};
-			}, [reposition]);
-
-			useEffect(function () {
-				var dialog = dialogRef.current;
-				if (dialog === null) return undefined;
-				previousFocusRef.current = document.activeElement;
-				var focusable = "button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex=\"-1\"])";
-				var first = dialog.querySelector(focusable);
-				try { (first || dialog).focus({ preventScroll: true }); } catch (e) { /* 忽略 */ }
-				return function () {
-					var prev = previousFocusRef.current;
-					previousFocusRef.current = null;
-					try {
-						if (prev !== null && prev !== undefined && prev.isConnected && typeof prev.focus === "function") prev.focus({ preventScroll: true });
-					} catch (e) { /* 忽略 */ }
-				};
-			}, []);
-
-			var onDialogKeyDown = function (event) {
-				if (event.key !== "Tab") return;
-				var dialog = dialogRef.current;
-				if (dialog === null) return;
-				var focusable = "button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex=\"-1\"])";
-				var items = Array.prototype.slice.call(dialog.querySelectorAll(focusable)).filter(function (el) {
-					return el.getClientRects().length > 0;
-				});
-				if (items.length === 0) {
-					event.preventDefault();
-					dialog.focus();
-					return;
-				}
-				var firstEl = items[0];
-				var lastEl = items[items.length - 1];
-				var active = document.activeElement;
-				if (event.shiftKey) {
-					if (active === firstEl || active === dialog || !dialog.contains(active)) {
-						event.preventDefault();
-						lastEl.focus();
-					}
-				} else if (active === lastEl || !dialog.contains(active)) {
-					event.preventDefault();
-					firstEl.focus();
-				}
-			};
-
-			// “全部方法”总开关：只看该服务器是否全部关闭，不受下面单个开关当前分布影响。
-			var allMethodsOn = !off && server.tools.length > 0 && server.tools.every(function (tool) {
-				return snapshot.disabledTools.indexOf(tool.name) === -1;
-			});
-			var allMethodsBusy = busyKey("server-tools:" + server.name);
-			var allToolsNames = server.tools.map(function (tool) { return tool.name; });
-
-			var rows;
-			if (server.tools.length === 0) {
-				rows = h("div", { className: "mtt-empty" }, t("dialog.noTools"));
-			} else {
-				rows = server.tools.map(function (tool) {
-					var toolOff = snapshot.disabledTools.indexOf(tool.name) !== -1;
-					var checked = !off && !toolOff;
-					return h("div", {
-						key: tool.name,
-						className: "mtt-tool-row",
-						"data-tool": tool.name,
-						"data-off": toolOff ? "true" : "false",
-						"data-blocked": off ? "true" : "false"
-					},
-						h("div", { className: "mtt-tool-text" },
-							h("div", { className: "mtt-tool-name", title: tool.name }, tool.method),
-							tool.description !== "" ? h("div", { className: "mtt-tool-desc", title: tool.description }, tool.description) : null
-						),
-						h(Switch, {
-							checked: checked,
-							label: t("tool.switch", { name: tool.method }),
-							title: off ? t("tool.blockedByServer") : t("tool.switch", { name: tool.method }),
-							disabled: off || !hasSession || busyKey("tool:" + tool.name),
-							onChange: function (next) {
-								if (!hasSession || off) return;
-								void store.setTool(sessionId, tool.name, next);
-							}
-						})
-					);
-				});
-			}
-
-			var allRow = server.tools.length === 0 ? null : h("div", {
-				className: "mtt-tool-row mtt-all-row",
-				"data-all-methods": "true",
-				"data-off": allMethodsOn ? "false" : "true"
-			},
-				h("div", { className: "mtt-tool-text" },
-					h("div", { className: "mtt-tool-name" }, t("dialog.allMethods")),
-					h("div", { className: "mtt-tool-desc" }, t("dialog.allMethodsSub", { n: server.tools.length }))
-				),
-				h(Switch, {
-					checked: allMethodsOn,
-					label: t("dialog.allMethods"),
-					title: off ? t("tool.blockedByServer") : t("dialog.allMethods"),
-					disabled: off || !hasSession || allMethodsBusy,
-					onChange: function (next) {
-						if (!hasSession || off) return;
-						void store.setServerTools(sessionId, server.name, allToolsNames, next);
-					}
-				})
-			);
-
-			return h("div", {
-				ref: dialogRef,
-				className: "mtt-dialog",
-				"data-mtt-dialog": "",
-				"data-placement": pos.placement,
-				role: "dialog",
-				"aria-modal": "false",
-				"aria-label": t("dialog.title", { name: server.name }),
-				tabIndex: -1,
-				onKeyDown: onDialogKeyDown,
-				style: { top: pos.top + "px", left: pos.left + "px", maxHeight: pos.maxHeight + "px" }
-			},
-				h("div", { className: "mtt-dialog-head" },
-					h("div", { className: "mtt-dialog-head-text" },
-						h("h2", { className: "mtt-dialog-title" }, t("dialog.title", { name: server.name })),
-						h("div", { className: "mtt-dialog-sub" },
-							server.managed ? statusText + " · " : "",
-							t("server.tools", { n: server.tools.length })
-						)
-					),
-					h("button", {
-						type: "button",
-						className: "mtt-icon-btn",
-						title: t("dialog.close"),
-						"aria-label": t("dialog.close"),
-						onClick: function () { store.closeDialog(); }
-					}, h(IconClose, null))
-				),
-				off ? h("div", { className: "mtt-banner", role: "status" },
-					h("span", null, t("dialog.serverOff")),
-					h("button", {
-						type: "button",
-						className: "mtt-text-btn",
-						disabled: !hasSession || busyKey("server:" + server.name),
-						onClick: function () {
-							if (!hasSession) return;
-							void store.setServer(sessionId, server.name, true);
-						}
-					}, t("dialog.enableServer"))
-				) : null,
-				allRow,
-				h("div", { className: "mtt-dialog-body", role: "group", "aria-label": t("dialog.toolsLabel") }, rows)
+				h("div", { className: "mtt-divider" }),
+				searchEl,
+				!hasSession && totalServers > 0 ? h("div", { className: "mtt-note", style: { padding: "2px 8px 4px" } }, t("panel.sessionMissing")) : null,
+				h("div", { className: "mtt-panel-body" }, body),
+				footerEl
 			);
 		}
 
@@ -1341,7 +1371,6 @@ window.__ModuleLoader__.load({
 			if (ctx === undefined || ctx.slots === undefined) return;
 
 			var locale = typeof ctx.get === "function" ? ctx.get("locale") : undefined;
-			var t = createTranslator(ctx);
 			var translate = createTranslator(ctx);
 			var tRef = { current: translate };
 			var syncLocale = function () {
@@ -1401,7 +1430,7 @@ window.__ModuleLoader__.load({
 					name: "conversation.input.left",
 					id: SLOT_ENTRY_ID,
 					order: 55,
-					label: function () { return t("pill.label"); },
+					label: function () { return tRef.current("pill.label"); },
 					locale: NS
 				}, PillEntry);
 			});
@@ -1409,43 +1438,21 @@ window.__ModuleLoader__.load({
 			function OverlayEntry() {
 				var state = useStore();
 				var panelRef = useRef(null);
-				var dialogServer = null;
-				if (state.dialogServer !== null) {
-					for (var i = 0; i < state.snapshot.servers.length; i++) {
-						if (state.snapshot.servers[i].name === state.dialogServer) {
-							dialogServer = state.snapshot.servers[i];
-							break;
-						}
-					}
-				}
-				return h(Fragment, null,
-					h(McpPanel, {
-						store: store,
-						open: state.open,
-						anchor: state.anchor,
-						panelRef: panelRef,
-						snapshot: state.snapshot,
-						sessionId: state.sessionId,
-						loading: state.loading,
-						error: state.error,
-						pending: state.pending,
-						notice: state.notice,
-						dialogServer: state.dialogServer,
-						t: tRef.current
-					}),
-					state.dialogServer !== null && dialogServer !== null
-						? h(MethodsDialog, {
-							store: store,
-							anchor: state.anchor,
-							panelRef: panelRef,
-							snapshot: state.snapshot,
-							sessionId: state.sessionId,
-							server: dialogServer,
-							pending: state.pending,
-							t: tRef.current
-						})
-						: null
-				);
+				return h(McpPanel, {
+					store: store,
+					open: state.open,
+					anchor: state.anchor,
+					panelRef: panelRef,
+					snapshot: state.snapshot,
+					sessionId: state.sessionId,
+					loading: state.loading,
+					error: state.error,
+					pending: state.pending,
+					notice: state.notice,
+					expandedServer: state.expandedServer,
+					query: state.query,
+					t: tRef.current
+				});
 			}
 
 			ctx.slots.inject("shell.overlay", function () {
@@ -1471,7 +1478,10 @@ window.__ModuleLoader__.load({
 			emptySnapshot: emptySnapshot,
 			serverDisabled: serverDisabled,
 			offCount: offCount,
-			statusKey: statusKey
+			statusKey: statusKey,
+			localOffCount: localOffCount,
+			tagTone: tagTone,
+			filterMethods: filterMethods
 		};
 		return module.exports;
 	}

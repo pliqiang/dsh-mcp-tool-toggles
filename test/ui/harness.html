@@ -10,7 +10,7 @@
 <link rel="stylesheet" href="./vendor/theme/corner-shape.css">
 <link rel="stylesheet" href="./vendor/theme/scrollbar.css">
 <style>
-  html, body { height: 100%; margin: 0; }
+  html, body, #root { height: 100%; margin: 0; }
   body { background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary); font-family: var(--dsw-font-family); }
   .mock-shell { position: relative; height: 100%; box-sizing: border-box; padding: 24px; display: flex; flex-direction: column; }
   .mock-chat { flex: 1 1 auto; overflow: hidden; font-size: 14px; color: var(--dsw-alias-label-secondary); line-height: 24px; }
@@ -42,7 +42,8 @@
   function tools(prefix, methods) {
     return methods.map(function (m) { return { name: "mcp__" + prefix + "__" + m.name, method: m.name, description: m.description || "" }; });
   }
-  var servers = [
+  function baseServers() {
+    return [
     { name: "codegraph", managed: true, status: { state: "connected", toolCount: 4 }, tools: tools("codegraph", [
       { name: "codegraph_explore", description: "Explore the codegraph knowledge graph for a symbol or question" },
       { name: "codegraph_search", description: "Search symbols by name" },
@@ -72,7 +73,24 @@
       { name: "windows_computer_use_screenshot", description: "Capture a window or screen" },
       { name: "windows_computer_use_click", description: "Click a UI element or coordinates" }
     ]) }
-  ];
+    ];
+  }
+  var servers = baseServers();
+  // 可选：测试长列表（>13 行触发搜索框、>440px 触发内部滚动）时，往 harness.html 追加 ?extra=20 之类的参数。
+  var extraServers = Number(new URLSearchParams(location.search).get("extra") || 0);
+  if (extraServers > 0) {
+    for (var k = 0; k < extraServers; k++) {
+      servers.push({
+        name: "server-extra-" + k,
+        managed: true,
+        status: { state: "connected" },
+        tools: tools("server-extra-" + k, [
+          { name: "alpha", description: "Extra server method alpha" },
+          { name: "beta", description: "Extra server method beta" }
+        ])
+      });
+    }
+  }
 
   window.fetch = function (url, options) {
     options = options || {};
@@ -120,7 +138,7 @@
 
   var entries = {};
   var disposers = [];
-  var ctx = {
+    var ctx = {
     get: function (name) { if (name === "locale") return locale; return undefined; },
     effect: function (fn) { var d = fn(); if (typeof d === "function") disposers.push(d); },
     on: function () {},
@@ -159,10 +177,11 @@
   window.__harness = {
     state: state,
     servers: servers,
-    entries: entries,
-    apply: mod.apply,
-    ctx: ctx
-  };
+      entries: entries,
+      apply: mod.apply,
+      ctx: ctx,
+      refresh: function () { return window.fetch("/plugins/dsh-mcp-tool-toggles/state?sessionId=harness-session"); }
+    };
 })();
 </script>
 </body>

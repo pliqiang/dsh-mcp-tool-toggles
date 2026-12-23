@@ -11,8 +11,10 @@
 #     模型可用 mcp_list_disabled 查询、用 mcp_request_enable 临时开启（运行时内存状态，
 #     仅 3 个对话轮次，到期自动恢复关闭，不写入 state.json / last-config.json）。
 #   - 浏览器半边（client.js）由 package.json 的 `dsh.client` 自动挂载：
-#     `conversation.input.left` 输入框工具行的 MCP 胶囊入口；`shell.overlay` 渲染
-#     服务器列表浮层（服务器开关在展开按钮左侧）与二级弹框（全部方法总开关 + 逐方法开关）。
+#     `conversation.input.left` 输入框工具行的「MCP」胶囊入口；`shell.overlay` 渲染
+#     单张 400px 菜单卡片：服务器列表页（行首箭头下钻、状态点/标签/计数、右侧胶囊开关、
+#     底部恢复全部开启/全部关闭）与同一卡片内的方法页（返回、搜索、全部方法总开关、
+#     逐方法开关、底部全部开启/全部关闭），内容区最高 min(52vh, 440px) 内部滚动。
 #
 # 可选配置 stateFile / lastConfigFile：把状态文件与「上次配置」文件指到别处（默认见上）。
 #   config:

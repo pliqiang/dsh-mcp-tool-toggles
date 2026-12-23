@@ -1,42 +1,61 @@
 # MCP tool toggles — details
 
-Adds an **MCP** pill to the DeepSeek Harness (DSH) composer toolbar. Opening it shows every MCP server; each row has a server switch and an expand button that opens a secondary dialog beside it, where you can toggle each method of that server individually or flip **all methods** at once. Toggles apply **per session** and persist on the Host; new sessions can inherit the last configuration.
+Adds an **MCP** pill to the DeepSeek Harness (DSH) composer toolbar. Opening it shows one 400px-wide menu card that lists every MCP server with its server switch; clicking the chevron at the start of a row drills into that server's methods inside the **same card**, where you can toggle each method individually or flip **all methods** at once. Toggles apply **per session** and persist on the Host; new sessions can inherit the last configuration. The panel design and interaction are modeled after [watertao/dsh-capability-scope](https://github.com/watertao/dsh-capability-scope).
 
 ## Screenshots
 
-![MCP pill opening a panel that lists MCP servers with switches; the expand button opens a secondary dialog attached beside the panel with per-method switches](preview.svg)
+![The MCP pill opens a single menu card on the servers pane: header "MCP 6/6", state dots, status tags, counts, right-aligned capsule switches and footer text actions](preview.svg)
 
-![Composer MCP panel with the attached secondary dialog in the DSH light theme](images/preview-panel-light.png)
+![Servers pane in the light theme: a 400px card anchored above the composer pill](images/preview-panel-light.png)
 
-![Secondary MCP methods dialog in the DSH dark theme](images/preview-dialog-dark.png)
+![Methods pane: back arrow with server name and count, search box, all-methods master switch, per-method switches and footer actions](images/preview-methods-light.png)
 
-![Long method lists scroll inside the height-capped secondary dialog](images/preview-dialog-scroll.png)
+![Methods pane while the server is off: a banner with a one-click turn-server-on action and disabled switches](images/preview-methods-server-off.png)
 
-![The all-methods master switch at the top of the dialog flips every method on or off at once](images/preview-dialog-all-off.png)
+![With many methods the content area is capped at min(52vh, 440px) and scrolls inside the card while the whole card stays inside the viewport](images/preview-dialog-scroll.png)
+
+![Turning the all-methods master switch off shows every method as off and the master switch unchecked](images/preview-dialog-all-off.png)
+
+![Methods pane in the dark theme](images/preview-dialog-dark.png)
 
 > Screenshots come from the self-contained harness in `test/ui/` (mock data, no real session content).
 
 ## 1. The switches
 
-### Level-1 popover (servers)
+### Composer pill
 
-- "MCP" pill in the composer tool row (`conversation.input.left`, right of the "+" button); a count badge appears when something is turned off.
-- One row per server: connection dot (from `mcpManager`), server name, method count / off count; on the right a square switch and an expand chevron, **switch left of the chevron**.
-- The server switch controls the whole server: when off, every method of that server is hidden and denied for the current session. Individual switches control single methods.
-- Footer/top actions: refresh and "restore all". Hovering another server while the dialog is open switches the dialog to it; moving the pointer out of the list (without entering the dialog) closes the dialog after ~220ms while the popover stays open.
-- Reopening the popover refreshes silently without a loading flash.
+- Lives in `conversation.input.left` (right of the "+" button); its label is always "MCP". 28px tall, 24px radius, 13px/500 with a hover fill, plus a small chevron that rotates 180° while open.
+- When something is turned off a count follows the label (the same deduplicated "servers + uncovered methods" count used by the header); it disappears when everything is on. Opening/refreshing never flashes a loading state (silent refresh).
 
-### Level-2 dialog (methods)
+### Menu card (servers pane)
 
-- Attached beside the popover: right side first, flips to the left when space runs out, top-aligned; no full-screen mask; ~260px wide, capped at 300px high with internal scrolling.
-- Top row is the **"All methods" master switch**: one request sets every method of that server uniformly on or off, regardless of the current individual distribution.
-- Below it: the method list (raw method name + description + individual square switch).
-- When the server switch is off, a "server is off" banner with a one-click "turn server on" button appears and individual switches are shown off and disabled.
-- Esc / outside click closes; focus loops inside the dialog.
+- One card: 400px wide, 16px radius, menu translucent surface with backdrop blur and prominent elevation, title followed by a divider. It anchors **above** the pill when there is room, otherwise below, clamped horizontally inside the viewport; clicking outside closes it.
+- Header: `MCP on/total` in the caption tone with tabular numerals, plus a quiet refresh icon at the right.
+- One row per server (min height 36px, hover highlight, 8px radius):
+  - drill-down chevron `›` at the row start (22×22; a placeholder keeps alignment when the server has no methods);
+  - state dot from `mcpManager` (green connected, amber connecting/reconnecting/waiting for credentials or authorization, red failed, idle otherwise);
+  - server name (dimmed when off) and, for managed servers, a status tag pill (neutral fill; error/warn tints for failed/pending states);
+  - `(on/total)` method count in the caption tone with tabular numerals;
+  - capsule switch (36×20) at the row end: controls the whole server; when off, every method of that server is hidden and denied for this session and the per-method switches are disabled.
+- Footer text actions: **All on / restore all** (clears every off item for this session) and **All off** (turns off each currently-on server one after another; server processes keep running).
+- With more than 13 servers a filter box with a search icon appears under the header divider (matches server names); short lists have no filter box.
 
-### Theme
+### Methods pane (drilled into the same card)
 
-- All colors come from DSH theme tokens and switch automatically between light and dark. The theme CSS used by the harness is vendored under `test/ui/vendor/theme/` (MIT).
+- Clicking a row's `›` swaps the card's content to that server's methods; the card keeps its 400px width and left edge. It is not a separate popup and has no mask.
+- Header: back arrow `‹` (returns to the servers list) + server name + `(on/total)` method count + status tag for managed servers.
+- While the server is off a banner reads "Server is off" with a one-click "Turn server on" action; every method switch, the master switch and footer actions are disabled and shown off.
+- Search box with an icon filters by method name or description; no match shows "No matching methods.".
+- The **"All methods" master switch row** stays pinned above the method list (it does not scroll): one request sets every method of the server uniformly on or off. It reads checked only when the server is not off and no method is individually off; in a partial state it reads unchecked and one click turns everything on.
+- Method rows: name (500) and description on separate truncating lines, capsule switch on the right; when a method is off or blocked by the server the name dims to weight 400 and the description uses the lighter caption tone. With no methods registered an explanatory note is shown.
+- Footer text actions **All on / All off** act only on the methods currently matching the search filter (all methods when no filter is active).
+- Esc: on the methods pane it returns to the servers list first; on the list Esc closes the card and returns focus to the pill. Focus moves into the card when it opens or changes pane.
+
+### Height and scrolling
+
+- The content area (server list or method list) is `max-height: min(52vh, 440px)` with `overflow-y: auto`, so long lists scroll inside the card.
+- The whole card's `max-height` is clamped to the available viewport space by script (ceiling 620px, floor 160px) and the footer actions stay visible; in shorter windows the 52vh cap takes over.
+- Theme: every color, accent, label, border, surface and shadow comes from DSH theme tokens and switches automatically between light and dark. The theme CSS used by the harness is vendored under `test/ui/vendor/theme/` (MIT).
 
 ## 2. State and persistence
 
@@ -97,7 +116,7 @@ While something is off, the model cannot see the descriptions of the turned-off 
 - `index.js`: host half (ESM, `apply` + `inject = ['tools']`), no runtime dependencies. The two model tools are registered as plain literal objects via `ctx.tools.register()`; no DSH internal package is imported.
 - `client.js`: browser half (`window.__ModuleLoader__.load`, hand-written lazy-CJS, no build step).
 - Offline tests: `npm test` → `node test/offline.test.mjs`, 33 checks. Covers pure functions (`computeDeniedToolNames`, `computeEffectiveDisabled`, `filterPromptSections`), the HTTP route, restrict/guard semantics, persistence, cache session isolation, last-config inheritance, `setServerTools` batch flipping, disposal cleanup, 3-turn expiry, re-request reset, prompt filtering and no disk writes.
-- UI harness: `test/ui/` is self-contained (`vendor/theme/` = DSH theme CSS, `vendor/react/` = React 18 production UMD, both MIT with LICENSE files). `npm run test:ui` opens `harness.html` with Playwright and runs 48 assertions against `client.js` (pill label, compact level-1 panel, square switch left of the chevron, attached dialog, hover switching and auto-close, "All methods" master switch, height cap with scrolling, Esc/outside click, silent refresh, light/dark tokens, cache isolation, no console errors). If Playwright is missing run `npm i -D playwright && npx playwright install chromium`; `PLAYWRIGHT_MODULE` and `CHROMIUM_PATH` can point at existing local installs. Screenshots go to `test/ui/shots/` (gitignored).
+- UI harness: `test/ui/` is self-contained (`vendor/theme/` = DSH theme CSS, `vendor/react/` = React 18 production UMD, both MIT with LICENSE files). `npm run test:ui` opens `harness.html` (`?extra=N` appends N mock servers) with Playwright and runs 101 assertions against `client.js`: MCP pill label/28px/chevron/badge, 400px card with 16px radius/elevation/blur/above-pill anchoring, header count and divider, row-start chevron left of the name, 36×20 capsule switch with 16px round thumb, state dot/tag/count, server switch and footer all-off/restore, in-card drilling and back, two-line method rows, method search and no-match note, all-methods master switch including partial state, footer actions scoped to filtered methods, server-off banner and turn-server-on, staged Esc and focus return, outside click, 44 methods scrolling inside a 437px body, 18 servers showing the filter box with 440px/312px caps, dark/light surfaces and text, silent refresh, cross-session cache isolation and no console errors. If Playwright is missing run `npm i -D playwright && npx playwright install chromium`; `PLAYWRIGHT_MODULE` and `CHROMIUM_PATH` can point at existing local installs. Screenshots go to `test/ui/shots/` (gitignored).
 
 ## 6. Known limits
 
